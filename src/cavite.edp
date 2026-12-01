@@ -72,10 +72,11 @@ while (k < nt && !fini) {
         if (!(Eu < 1e3)) { diverge = true; fini = true; }
         if (incr < tol) fini = true;
     }
-    if (inst < instants.n && t >= instants[inst] - 0.5*dt) {
-        if (instants[inst] < T - 0.5*dt && !fini) EXPORTER(t)
-        inst++;
-    }
+    if (inst < instants.n)                 // FreeFem n'evalue pas && en court-circuit : tests imbriques
+        if (t >= instants[inst] - 0.5*dt) {
+            if (instants[inst] < T - 0.5*dt && !fini) EXPORTER(t)
+            inst++;
+        }
     if (k % max(1, nt/10) == 0) cout << "  t = " << t << "  E = " << Eu << "  increment = " << incr << endl;
 }
 real tfin = k*dt;
