@@ -1,0 +1,19 @@
+// Export de champs vers des fichiers texte (repris du TP2)
+
+// Export d'un champ scalaire pour matplotlib : pour chaque triangle, ses 3
+// sommets et la valeur du champ évaluée *dans* ce triangle (point légèrement
+// décalé vers le barycentre). Les champs discontinus (P0) sont donc exportés
+// correctement.
+macro exportTri(Th, f, fname) {
+    ofstream file(fname);
+    file.precision(10);
+    for (int k = 0; k < Th.nt; k++) {
+        real xg = (Th[k][0].x + Th[k][1].x + Th[k][2].x)/3.;
+        real yg = (Th[k][0].y + Th[k][1].y + Th[k][2].y)/3.;
+        for (int i = 0; i < 3; i++) {
+            real xi = Th[k][i].x, yi = Th[k][i].y;
+            file << xi << " " << yi << " "
+                 << f(0.999*xi + 0.001*xg, 0.999*yi + 0.001*yg) << "\n";
+        }
+    }
+} //

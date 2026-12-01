@@ -1,0 +1,70 @@
+// TP4 - Partie 2, question 1 : constante inf-sup de P2/P1 selon l'orientation des diagonales
+// (meme methode que TP2/exo2_infsup.edp : plus petites valeurs propres de S q = lambda M q,
+//  S = B A^-1 B', par ARPACK en mode shift-invert).
+// Lancer : FreeFem++-nw -v 0 src/infsup.edp
+// Sorties : results/infsup/beta.txt, results/infsup/maillage_flags<f>.txt (n = 8, sommets par triangle)
+
+exec("mkdir -p results/infsup");
+macro grad(f) [dx(f), dy(f)] //
+
+matrix Kps, Mp;
+int nu2 = 1, np1 = 1;
+func real[int] FOP(real[int] & y) {
+    real[int] zu(nu2); zu = 0;
+    real[int] my = y; my *= -1.;
+    real[int] rhs = [zu, zu, my];
+    real[int] sol = Kps^-1*rhs;
+    real[int] s1(nu2), s2(nu2), q(np1);
+    [s1, s2, q] = sol;
+    return q;
+}
+func real[int] FM(real[int] & y) {
+    real[int] w = Mp*y;
+    return w;
+}
+
+int nev = 6;
+int[int] flag = [0, 1, 3], Ns = [8, 16, 32];
+ofstream res("results/infsup/beta.txt");
+res.precision(8);
+res << "# flags n beta2 triangles_avec_3_sommets_au_bord" << endl;
+for (int f = 0; f < flag.n; f++)
+    for (int i = 0; i < Ns.n; i++) {
+        int n = Ns[i];
+        mesh Th = square(n, n, flags=flag[f]);
+        int nplat = 0;
+        for (int k = 0; k < Th.nt; k++) {
+            int nb = 0;
+            for (int j = 0; j < 3; j++) {
+                real a = Th[k][j].x, b = Th[k][j].y;
+                if (a < 1e-9 || a > 1 - 1e-9 || b < 1e-9 || b > 1 - 1e-9) nb++;
+            }
+            if (nb == 3) nplat++;
+        }
+        fespace Uh(Th, P2);
+        fespace Ph(Th, P1);
+        varf vA(w, v) = int2d(Th)(grad(w)'*grad(v)) + on(1, 2, 3, 4, w = 0);
+        varf vB1(w, q) = int2d(Th)(-dx(w)*q);
+        varf vB2(w, q) = int2d(Th)(-dy(w)*q);
+        varf vM(r, q) = int2d(Th)(r*q);
+        matrix A = vA(Uh, Uh), B1 = vB1(Uh, Ph), B2 = vB2(Uh, Ph);
+        Mp = vM(Ph, Ph);
+        nu2 = Uh.ndof; np1 = Ph.ndof;
+        real sigma = -0.01;
+        matrix C = sigma*Mp;
+        Kps = [[A, 0, B1'], [0, A, B2'], [B1, B2, C]];
+        set(Kps, solver=UMFPACK);
+        real[int] ev(nev);
+        int nc = EigenValue(np1, FOP, FM, sym=true, sigma=sigma, value=ev, tol=1e-10, nev=nev, ncv=4*nev, maxit=2000);
+        real b2 = 1e30;
+        for (int j = 0; j < nev; j++) if (ev[j] > 1e-8) b2 = min(b2, ev[j]);
+        res << flag[f] << " " << n << " " << b2 << " " << nplat << endl;
+        cout << "flags = " << flag[f] << ", n = " << n << " : beta_h^2 = " << b2
+             << ", triangles avec 3 sommets au bord : " << nplat << endl;
+        if (n == 8) {
+            ofstream fm("results/infsup/maillage_flags" + flag[f] + ".txt");
+            for (int k = 0; k < Th.nt; k++)
+                fm << Th[k][0].x << " " << Th[k][0].y << " " << Th[k][1].x << " " << Th[k][1].y << " "
+                   << Th[k][2].x << " " << Th[k][2].y << "\n";
+        }
+    }

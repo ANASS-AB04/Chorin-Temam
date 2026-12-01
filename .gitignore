@@ -1,0 +1,7 @@
+results/
+__pycache__/
+*.aux
+*.log
+*.out
+*.toc
+*:Zone.Identifier

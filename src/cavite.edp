@@ -1,0 +1,143 @@
+// TP4 - Partie 2 : cavite entrainee par la methode de Chorin-Temam (questions 2 a 6)
+//
+// Exemple : FreeFem++-nw -v 0 src/cavite.edp -Re 100 -n 32 -dt 0.02 -T 20 -out results/essai
+//
+// Options : -Re 100  -n 32 (multiple de 8)  -dt 0.02  -T 20  -tol 1e-6 (arret stationnaire)
+//           -regul 0|1  -etape3 1|2|3  -solveur 0|1|2  -out results/essai
+// Sorties (dossier -out) :
+//   hist.txt         evolution en temps (energie, divergences, dissipations, increment)
+//   champs_<k>.txt   grille x y u1 u2 p psi aux instants de instants.txt
+//   profil_u.txt, profil_v.txt   axes medians a l'instant final
+//   divw.txt         divergence elementaire de u^{n+1/2}, par triangle
+//   resume.txt       valeurs finales, une par ligne : nom valeur
+
+include "lib/params.idp"
+real Re = argReal("-Re", 100.), dt = argReal("-dt", 0.02), T = argReal("-T", 20.), tol = argReal("-tol", 1e-6);
+int n = argInt("-n", 32), regul = argInt("-regul", 0), etape3 = argInt("-etape3", 1), solveur = argInt("-solveur", 0);
+string out = "results/essai";
+for (int i = 0; i < ARGV.n - 1; i++) if (ARGV[i] == "-out") out = ARGV[i + 1];
+real nu = 1./Re, Ulid = 1., temam = 1.;
+if (n % 8 != 0) { cout << "n doit etre un multiple de 8" << endl; exit(1); }
+
+include "lib/chorin.idp"
+include "lib/diag.idp"
+include "lib/export.idp"
+exec("mkdir -p " + out);
+
+cout << "Chorin-Temam : Re = " << Re << ", n = " << n << ", dt = " << dt << ", T = " << T
+     << (regul ? ", couvercle regularise" : "") << ", etape 1 : " << (gmres ? "GMRES" : "LU") << endl;
+
+int nt = rint(T/dt);
+int pas = max(1, nt/2000);                 // au plus ~2000 lignes dans hist.txt
+real[int] F0(nu2); F0 = 0;
+
+// ---------------------------------------------------------------- exports
+real[int] instants = [0.5, 1, 2, 5, 10, 20, 50];
+int nchamps = 0;
+int Ng = max(128, 2*n);
+ofstream finst(out + "/instants.txt");
+finst << "# k t" << endl;
+macro EXPORTER(t)
+{
+    COURANT
+    ofstream fc(out + "/champs_" + nchamps + ".txt");
+    fc.precision(8);
+    fc << "# x y u1 u2 p psi" << endl;
+    for (int j = 0; j <= Ng; j++)
+        for (int i = 0; i <= Ng; i++) {
+            real xi = real(i)/Ng, yj = real(j)/Ng;
+            fc << xi << " " << yj << " " << u1(xi, yj) << " " << u2(xi, yj) << " "
+               << p(xi, yj) << " " << psi(xi, yj) << "\n";
+        }
+    finst << nchamps << " " << t << endl;
+    nchamps++;
+}
+//
+
+ofstream fh(out + "/hist.txt");
+fh.precision(10);
+fh << "# t Eu Ew divW divU divWh divUh faibW faibU glis fuite Dvisq Dnum incr" << endl;
+
+// ---------------------------------------------------------------- boucle en temps
+int k = 0, inst = 0;
+bool fini = false, diverge = false;
+while (k < nt && !fini) {
+    k++;
+    real t = k*dt;
+    PASCT(F0, F0)
+    if (k <= 50 || k % pas == 0 || k == nt) {
+        DIAGNOSTICS
+        fh << t << " " << Eu << " " << Ew << " " << divW << " " << divU << " " << divWh << " " << divUh << " "
+           << faibW << " " << faibU << " " << glis << " " << fuite << " " << Dvisq << " " << Dnum << " " << incr << "\n";
+        if (!(Eu < 1e3)) { diverge = true; fini = true; }
+        if (incr < tol) fini = true;
+    }
+    if (inst < instants.n && t >= instants[inst] - 0.5*dt) {
+        if (instants[inst] < T - 0.5*dt && !fini) EXPORTER(t)
+        inst++;
+    }
+    if (k % max(1, nt/10) == 0) cout << "  t = " << t << "  E = " << Eu << "  increment = " << incr << endl;
+}
+real tfin = k*dt;
+if (diverge) { cout << "DIVERGENCE a t = " << tfin << endl; exit(1); }
+
+// ---------------------------------------------------------------- resultats finaux
+DIAGNOSTICS
+EXPORTER(tfin)
+Uh uf1 = u1, uf2 = u2, wf1 = w1, wf2 = w2;      // etat final, avant le pas supplementaire du bilan
+real umin = 1., yumin = 0.;                     // minimum de u1 sur l'axe x = 0.5
+for (int i = 0; i <= 1000; i++) {
+    real val = uf1(0.5, i/1000.);
+    if (val < umin) { umin = val; yumin = i/1000.; }
+}
+
+// Puissance fournie par le couvercle : reaction de l'etape 1, calculee sur un pas
+// supplementaire. A l'etat stationnaire : Pcouv = Dvisq + Dnum.
+real Pcouv, DvB, DnB;
+{
+    Uh s1 = u1, s2 = u2;                   // u^n
+    real tAs = tAss, tE1 = tEt1, tE2 = tEt2, tE3 = tEt3;
+    PASCT(F0, F0)
+    tAss = tAs; tEt1 = tE1; tEt2 = tE2; tEt3 = tE3;
+    u1[] = s1[]; u2[] = s2[];
+    matrix C = vC(Uh, Uh);
+    real[int] r = w1[]; r -= s1[]; r *= 1./dt;
+    real[int] q = M*r;
+    r = K*w1[]; r *= nu; q += r;
+    r = C*w1[]; q += r;
+    Pcouv = q'*gbord;
+    DvB = nu*(forme(K, w1[], w1[]) + forme(K, w2[], w2[]));
+    DnB = dt*forme(Ln, p[], p[]);
+}
+
+// centre du tourbillon principal : minimum de psi sur les noeuds P2
+Uh xx = x, yy = y;
+int jm = psi[].imin;
+
+{
+    ofstream f(out + "/profil_u.txt"), g(out + "/profil_v.txt");
+    f.precision(10); g.precision(10);
+    f << "# y u1(0.5,y)" << endl; g << "# x u2(x,0.5)" << endl;
+    for (int i = 0; i <= 400; i++) { real s = i/400.; f << s << " " << uf1(0.5, s) << "\n"; g << s << " " << uf2(s, 0.5) << "\n"; }
+}
+// divergence elementaire de w (P1 par morceaux) pour la carte
+{
+    fespace Dh(Th, P1dc);
+    Dh dv = dx(wf1) + dy(wf2);
+    exportTri(Th, dv, out + "/divw.txt")
+}
+{
+    ofstream f(out + "/resume.txt");
+    f.precision(10);
+    f << "Re " << Re << "\nn " << n << "\ndt " << dt << "\nregul " << regul << "\netape3 " << etape3
+      << "\ntfin " << tfin << "\npas " << k << "\nincr " << incr << "\nstationnaire " << (incr < tol)
+      << "\ngmres " << gmres << "\nEu " << Eu << "\nEw " << Ew << "\ndivW " << divW << "\ndivU " << divU
+      << "\ndivWh " << divWh << "\ndivUh " << divUh << "\nfaibW " << faibW << "\nfaibU " << faibU
+      << "\nglis " << glis << "\nfuite " << fuite << "\nPcouv " << Pcouv << "\nDvisq " << DvB << "\nDnum " << DnB
+      << "\npsimin " << psi[].min << "\nxc " << xx[][jm] << "\nyc " << yy[][jm] << "\numin " << umin << "\nyumin " << yumin
+      << "\nt_assemblage " << tAss/k << "\nt_etape1 " << tEt1/k << "\nt_etape2 " << tEt2/k << "\nt_etape3 " << tEt3/k << endl;
+}
+cout << "  fin : t = " << tfin << ", increment = " << incr << (incr < tol ? " (stationnaire)" : " (NON stationnaire)")
+     << ", E = " << Eu << ", psi_min = " << psi[].min << " en (" << xx[][jm] << ", " << yy[][jm] << ")" << endl;
+cout << "  bilan : Pcouv = " << Pcouv << ", Dvisq + Dnum = " << DvB + DnB << endl;
+cout << "  temps CPU par pas (s) : assemblage " << tAss/k << ", etape 1 " << tEt1/k << ", etape 2 " << tEt2/k << ", etape 3 " << tEt3/k << endl;

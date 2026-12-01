@@ -1,0 +1,100 @@
+// TP4 - Partie 2 : tests unitaires du schema de Chorin-Temam (quelques secondes)
+// Lancer : FreeFem++-nw -v 0 src/tests.edp      (code de retour 1 si un test echoue)
+
+int n = 16, regul = 0, etape3 = 1, solveur = 1;
+real nu = 1e-4, dt = 0.1, Ulid = 0., temam = 1.;
+include "lib/chorin.idp"
+include "lib/diag.idp"
+
+int nechec = 0;
+func int verifier(string nom, bool ok, real valeur) {
+    cout << (ok ? "  [ok]    " : "  [ECHEC] ") << nom << "  (" << valeur << ")" << endl;
+    if (!ok) nechec++;
+    return 0;
+}
+real[int] F1(nu2), F2(nu2);
+F1 = 0; F2 = 0;
+
+// 1) Inegalite d'energie, f = 0 et u = 0 au bord :
+//    |u^{n+1}|^2 + dt^2 |grad p|^2 + |w - u^n|^2 + 2 nu dt |grad w|^2 <= |u^n|^2
+{
+    real[int] dts = [0.1, 1., 10.];
+    for (int i = 0; i < dts.n; i++) {
+        dt = dts[i];
+        u1 = sin(pi*x)^2*sin(2*pi*y)*(1 + x);
+        u2 = -sin(2*pi*x)*sin(pi*y)^2 + sin(pi*x)^2*sin(pi*y)^2*y;
+        w1 = 0; w2 = 0;
+        real pire = -1e30;
+        for (int k = 0; k < 20; k++) {
+            real[int] a1 = u1[], a2 = u2[];
+            real E0 = forme(M, a1, a1) + forme(M, a2, a2);
+            PASCT(F1, F2)
+            real g = forme(M, u1[], u1[]) + forme(M, u2[], u2[]) + dt^2*forme(Ln, p[], p[])
+                   + 2*nu*dt*(forme(K, w1[], w1[]) + forme(K, w2[], w2[]));
+            real[int] d1 = w1[]; d1 -= a1;
+            real[int] d2 = w2[]; d2 -= a2;
+            g += forme(M, d1, d1) + forme(M, d2, d2);
+            pire = max(pire, (g - E0)/E0);
+        }
+        verifier("energie, dt = " + dt + " : max de l'ecart relatif <= 1e-12", pire <= 1e-12, pire);
+    }
+}
+
+// Cavite : Re = 100, couvercle a vitesse 1
+Ulid = 1.; nu = 0.01; dt = 0.01;
+gbord = vg(0, Uh, tgv=1);
+real[int] r1(nu2), r2(nu2);
+{
+    u1 = 0; u2 = 0; w1 = 0; w2 = 0;
+    for (int k = 0; k < 20; k++) PASCT(F1, F2)
+    r1 = u1[]; r2 = u2[];
+    DIAGNOSTICS
+    // 2) compatibilite du probleme de Poisson-Neumann
+    verifier("Poisson : somme du second membre < 1e-11", abs(sommeRHS) < 1e-11, sommeRHS);
+    // 3) contrainte faible exacte de w - dt grad p : (w - dt grad p, grad q) = 0
+    real[int] d = Dx*w1[];
+    real[int] e = Dy*w2[];
+    d += e;
+    e = Ln*p[]; e *= dt; d -= e;
+    verifier("projection : max |(w - dt grad p, grad q)| < 1e-10", d.linfty < 1e-10, d.linfty);
+    // 4) u^{n+1}.n = 0 au bord
+    verifier("paroi : |u.n| < 1e-12", fuite < 1e-12, fuite);
+}
+
+// 5) GMRES et LU donnent la meme solution
+{
+    gmres = true;
+    u1 = 0; u2 = 0; w1 = 0; w2 = 0;
+    for (int k = 0; k < 20; k++) PASCT(F1, F2)
+    real[int] d = u1[]; d -= r1;
+    real[int] e = u2[]; e -= r2;
+    real ec = max(d.linfty, e.linfty);
+    verifier("GMRES = LU : ecart max < 1e-7", ec < 1e-7, ec);
+    gmres = false;
+}
+
+// 6) Solution manufacturee stationnaire (dp/dn non nul) : erreur en O(dt) environ
+{
+    nu = 0.1; Ulid = 0.;
+    gbord = vg(0, Uh, tgv=1);
+    func U1 = sin(pi*x)^2*sin(2*pi*y);
+    func U2 = -sin(2*pi*x)*sin(pi*y)^2;
+    varf vf1(a, v) = int2d(Th, qforder=8)((U1*pi*sin(2*pi*x)*sin(2*pi*y) + U2*2*pi*sin(pi*x)^2*cos(2*pi*y)
+        - nu*2*pi^2*sin(2*pi*y)*(2*cos(2*pi*x) - 1) - pi*sin(pi*x)*sin(pi*y))*v);
+    varf vf2(a, v) = int2d(Th, qforder=8)((-U1*2*pi*cos(2*pi*x)*sin(pi*y)^2 - U2*pi*sin(2*pi*x)*sin(2*pi*y)
+        + nu*2*pi^2*sin(2*pi*x)*(2*cos(2*pi*y) - 1) + pi*cos(pi*x)*cos(pi*y))*v);
+    F1 = vf1(0, Uh); F2 = vf2(0, Uh);
+    real[int] dts = [0.04, 0.02, 0.01], er(3);
+    for (int i = 0; i < 3; i++) {
+        dt = dts[i];
+        u1 = U1; u2 = U2; w1 = 0; w2 = 0;
+        for (int k = 0; k < rint(1.2/dt); k++) PASCT(F1, F2)
+        er[i] = sqrt(int2d(Th)((u1 - U1)^2 + (u2 - U2)^2));
+        cout << "          dt = " << dt << " : |u - uh|_L2 = " << er[i] << endl;
+    }
+    real ordre = log(er[1]/er[2])/log(2.);
+    verifier("solution manufacturee : ordre en temps entre 0.7 et 1.2", ordre > 0.7 && ordre < 1.2, ordre);
+}
+
+cout << (nechec == 0 ? "Tous les tests passent." : "ATTENTION : des tests echouent.") << endl;
+if (nechec > 0) exit(1);

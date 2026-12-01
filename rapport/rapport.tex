@@ -1,0 +1,171 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../figures/}}
+\renewcommand{\figurename}{Figure}
+\renewcommand{\tablename}{Tableau}
+\renewcommand{\refname}{Références}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}
+
+\newcommand{\ff}{\texttt{FreeFem++}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\dt}{\Delta t}
+\newcommand{\um}{u^{n+1/2}}
+\newcommand{\up}{u^{n+1}}
+\newcommand{\pp}{p^{n+1}}
+\DeclareMathOperator{\dive}{div}
+
+\title{TP4~: Méthode de projection de Chorin--Temam}
+\author{Anass Aboufadel\\ENSEIRB-MATMECA, 3\textsuperscript{e} année}
+\date{Décembre 2026}
+
+\begin{document}
+\maketitle
+
+On résout les équations de Navier--Stokes incompressibles en dimension 2,
+\begin{equation}\label{eq:ns}
+\partial_t u + (u\cdot\nabla)u - \nu\Delta u + \nabla p = f,
+\qquad \dive u = 0 \quad\text{dans }\Omega,
+\end{equation}
+avec une vitesse imposée sur $\Gamma = \partial\Omega$. On étudie la méthode de projection de Chorin--Temam, qui
+calcule séparément la vitesse et la pression, puis on la compare à un schéma semi-implicite où les deux
+inconnues sont calculées ensemble. Les calculs sont faits avec \ff{} 4.13. On note $n$ la normale sortante,
+$(\cdot,\cdot)$ et $\norm{\cdot}$ le produit scalaire et la norme de $L^2(\Omega)$, et $L^2_0(\Omega)$ les
+fonctions de $L^2(\Omega)$ de moyenne nulle.
+
+%=====================================================================
+\section{Méthode de projection de Chorin--Temam}
+
+\subsection{Question 1~: principe et rôle des trois étapes}
+
+La difficulté de \eqref{eq:ns} est le couplage entre la vitesse et la pression~: il n'y a pas d'équation
+d'évolution pour $p$, qui ne sert qu'à imposer $\dive u = 0$. L'idée est de traiter séparément la dynamique et
+la contrainte. Elle repose sur la décomposition de Helmholtz--Hodge
+\begin{equation}\label{eq:hh}
+L^2(\Omega)^2 = H\oplus^{\perp}\nabla H^1(\Omega),
+\qquad H = \{v\in L^2(\Omega)^2~:\ \dive v = 0,\ v\cdot n = 0\text{ sur }\Gamma\}.
+\end{equation}
+En effet, pour $v\in L^2(\Omega)^2$, le problème $(\nabla\varphi,\nabla q) = (v,\nabla q)$ pour tout $q\in H^1(\Omega)$
+a une unique solution $\varphi\in H^1(\Omega)\cap L^2_0(\Omega)$ (Lax--Milgram et inégalité de Poincaré--Wirtinger).
+Le champ $h = v-\nabla\varphi$ vérifie $(h,\nabla q) = 0$ pour tout $q$, ce qui signifie $\dive h = 0$ et
+$h\cdot n = 0$~: donc $h\in H$. On note $P_H$ la projection orthogonale sur $H$~: $P_Hv = h$.
+
+À partir de $u^n$, le schéma calcule d'abord une vitesse intermédiaire $\um$ sans tenir compte de la pression,
+puis la projette sur $H$ (figure~\ref{fig:proj})~: les étapes 2 et 3 reviennent à $\up = P_H\um$, le potentiel
+de la décomposition étant $\dt\,\pp$. Le tableau~\ref{tab:etapes} résume le rôle de chaque étape.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}cp{3.2cm}p{5.6cm}p{5cm}@{}}
+\toprule
+étape & problème résolu & rôle & défaut du résultat \\
+\midrule
+1 & advection--diffusion, inconnue $\um$ & avance en temps la convection, la viscosité et les forces~; impose la
+condition de Dirichlet & $\dive\um\neq0$ \\[0.3em]
+2 & Poisson--Neumann, inconnue $\pp$ & calcule la pression, potentiel de la partie gradient de $\um$ &
+$\partial_n\pp = 0$ est artificiel (question 2) \\[0.3em]
+3 & $\up = \um-\dt\,\nabla\pp$ & retire cette partie gradient~: $\dive\up = 0$ et $\up\cdot n = 0$ &
+vitesse tangentielle modifiée de $-\dt\,\partial_\tau\pp$ au bord \\
+\bottomrule
+\end{tabular}
+\caption{Rôle des trois étapes du schéma de Chorin--Temam.}
+\label{tab:etapes}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[>=stealth, thick, scale=0.95]
+  \draw[gray!70] (-1,0) -- (7.6,0) node[right, black] {$H$};
+  \fill (0,0) circle (1.6pt) node[below] {$u^n$};
+  \fill (5,2) circle (1.6pt) node[above right] {$\um$};
+  \fill (5,0) circle (1.6pt) node[below] {$\up = P_H\um$};
+  \draw[->, blue!65!black] (0,0) -- (4.93,1.97) node[midway, above, sloped] {étape 1};
+  \draw[->, orange!85!black] (5,2) -- (5,0.07) node[midway, right] {étapes 2 et 3~: $-\dt\,\nabla\pp$};
+  \draw[gray!70] (4.75,0) -- (4.75,0.25) -- (5,0.25);
+\end{tikzpicture}
+\caption{Un pas de temps dans $L^2(\Omega)^2$. La droite grise représente $H$ (champs à divergence nulle, tangents
+au bord). L'étape 1 (bleu) fait sortir de $H$, les étapes 2 et 3 (orange) y ramènent par projection orthogonale.}
+\label{fig:proj}
+\end{figure}
+
+La figure~\ref{fig:proj} montre pourquoi la projection est stable. La correction étant orthogonale à $H$, le théorème
+de Pythagore donne $\norm{\up}^2 = \norm{\um}^2-\dt^2\norm{\nabla\pp}^2$~: la projection ne peut que diminuer
+l'énergie cinétique. Elle montre aussi le prix du découplage~: on dispose de deux vitesses, et aucune n'a
+toutes les propriétés voulues. $\um$ vérifie la condition de Dirichlet mais pas $\dive u = 0$~; $\up$ vérifie
+$\dive u = 0$ mais glisse sur les parois.
+
+En sommant les étapes 1 et 3 et en remplaçant $\um$ par $\up+\dt\,\nabla\pp$, on obtient
+\begin{equation}\label{eq:split}
+\frac{\up-u^n}{\dt}+(u^n\cdot\nabla)\up-\nu\Delta\up+\nabla\pp
+= f^{n+1}+\dt\,\big[\nu\nabla\Delta\pp-(u^n\cdot\nabla)\nabla\pp\big].
+\end{equation}
+C'est le schéma semi-implicite couplé de la partie 3, à un terme de découpage en $O(\dt)$ près. Chaque pas ne
+demande plus que des problèmes elliptiques simples, au prix de cette erreur supplémentaire.
+
+\subsection{Question 2~: équation de Poisson et condition aux limites}
+
+\paragraph{Équation.} On prend la divergence de l'étape 3, $\up = \um-\dt\,\nabla\pp$, et on impose $\dive\up = 0$~:
+\[
+0 = \dive\um-\dt\,\Delta\pp
+\qquad\Longrightarrow\qquad
+\Delta\pp = \frac1{\dt}\,\dive\um\quad\text{dans }\Omega .
+\]
+
+\paragraph{Condition aux limites.} On prend la trace normale de l'étape 3~:
+$\up\cdot n = \um\cdot n-\dt\,\partial_n\pp$. Or $\um\cdot n = 0$ d'après l'étape 1, et on veut $\up\cdot n = 0$
+puisque $\up\in H$. Donc
+\[
+\partial_n\pp = 0\quad\text{sur }\Gamma .
+\]
+Dans la cavité entraînée, le couvercle se déplace dans sa propre direction~: la vitesse imposée est tangente au
+bord, $\um\cdot n$ reste nul et la condition est inchangée.
+
+\paragraph{Caractère bien posé.} La forme faible s'obtient en multipliant par $q\in H^1(\Omega)$ et en intégrant par
+parties, avec $\um\cdot n = 0$~:
+\begin{equation}\label{eq:poisson}
+\dt\,(\nabla\pp,\nabla q) = (\um,\nabla q)\qquad\forall q\in H^1(\Omega).
+\end{equation}
+\begin{itemize}
+\item La condition de Neumann est naturelle~: il n'y a rien à imposer dans le code.
+\item Un problème de Neumann n'a de solution que si son second membre est de moyenne nulle. C'est le cas~:
+  $\int_\Omega\dive\um = \int_\Gamma\um\cdot n = 0$. Sur \eqref{eq:poisson}, il suffit de prendre $q = 1$~; la
+  compatibilité reste donc exacte après discrétisation.
+\item La pression est unique à une constante près. On la fixe par $\int_\Omega\pp = 0$.
+\end{itemize}
+
+\paragraph{Limite de cette condition.} Avec $u = 0$ sur $\Gamma$, la trace normale de \eqref{eq:ns} montre que la vraie
+pression vérifie $\partial_np = (f+\nu\Delta u)\cdot n$, en général non nul. La condition $\partial_n\pp = 0$ est donc
+un artefact du découpage. Pour en voir l'effet, on prend la divergence de l'étape 1 et on remplace $\dive\um$ par
+$\dt\,\Delta\pp$ (et $\dive u^n$ par 0)~:
+\[
+-\nu\dt\,\Delta^2\pp+\Delta\pp = \dive\big(f^{n+1}-(u^n\cdot\nabla)\um\big).
+\]
+Le petit coefficient $\nu\dt$ multiplie la dérivée d'ordre le plus élevé~: c'est une perturbation singulière. Elle crée
+près des parois une couche limite numérique d'épaisseur $\sqrt{\nu\dt}$, où $\pp$ passe de la vraie dérivée normale à
+0. C'est elle qui limite la précision de la méthode~: pour une solution régulière, l'erreur est en $O(\dt)$ sur la
+vitesse en norme $L^2$, mais seulement en $O(\dt^{1/2})$ d'après la théorie sur la pression en norme $L^2$ et sur
+$\um$ en norme $H^1$~\cite{gms}.
+
+% Partie 2 (a rediger avec les resultats des calculs)
+
+\begin{thebibliography}{9}
+\bibitem{gms} J.-L. Guermond, P. Minev, J. Shen, \emph{An overview of projection methods for incompressible flows},
+Comput. Methods Appl. Mech. Engrg. 195 (2006), 6011--6045 (théorème 3.1 et remarque 3.1).
+\end{thebibliography}
+
+\end{document}
