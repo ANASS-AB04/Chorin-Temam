@@ -24,7 +24,7 @@ help:
 	@echo "make -j3 partie3    couple maillage3 mms solveurs incr (pas bench)"
 	@echo "make figures    figures et tableaux (a relancer quand on veut : ce qui manque est saute)"
 	@echo "make rapport    compile rapport/rapport.tex"
-	@echo "make zip        archive a rendre : rapport, figures, code, resultats (sans les .md ni les grilles de champs)"
+	@echo "make zip        archive a rendre : README, rapport, figures, code, resultats (sans Plan.md, CLAUDE.md ni grilles de champs)"
 
 # Un calcul : $(1) = etiquette, $(2) = options de cavite.edp. Deja fait => non relance.
 define CALCUL
@@ -100,14 +100,14 @@ rapport:
 	cd rapport && pdflatex -interaction=nonstopmode -halt-on-error rapport.tex > /dev/null && pdflatex -interaction=nonstopmode -halt-on-error rapport.tex > /dev/null && echo "rapport/rapport.pdf"
 
 # Archive a rendre : rapport (pdf et tex), figures, code (src, scripts, Makefile, tout_lancer.sh)
-# et resultats. Exclus : les fichiers .md, et les grilles champs_*.txt et divw.txt
+# et resultats, avec README.md. Exclus : Plan.md, CLAUDE.md, et les grilles champs_*.txt et divw.txt
 # (environ 320 Mo, les figures en sont tirees).
 NOM_ZIP ?= TP4_Chorin-Temam
 zip:
 	@test -f rapport/rapport.pdf || { echo "rapport/rapport.pdf absent : lancer make rapport"; exit 1; }
 	@rm -f "$(NOM_ZIP).zip"
-	@zip -rq "$(NOM_ZIP).zip" rapport/rapport.pdf rapport/rapport.tex figures src scripts Makefile tout_lancer.sh $(RES) \
-	  -x '*.md' '*/champs_*.txt' '*/divw.txt' '*__pycache__*'
+	@zip -rq "$(NOM_ZIP).zip" README.md rapport/rapport.pdf rapport/rapport.tex figures src scripts Makefile tout_lancer.sh $(RES) \
+	  -x 'Plan.md' 'CLAUDE.md' '*/champs_*.txt' '*/divw.txt' '*__pycache__*'
 	@echo "$(NOM_ZIP).zip : $$(du -h $(NOM_ZIP).zip | cut -f1), $$(unzip -l $(NOM_ZIP).zip | tail -1 | awk '{print $$2}') fichiers"
 
 clean:
