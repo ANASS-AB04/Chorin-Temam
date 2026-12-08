@@ -16,7 +16,6 @@
 \graphicspath{{../figures/}}
 \renewcommand{\figurename}{Figure}
 \renewcommand{\tablename}{Tableau}
-\renewcommand{\refname}{Références}
 \captionsetup{font=small,labelfont=bf}
 \setlength{\parskip}{0.4em}
 \setlength{\parindent}{0pt}
@@ -162,7 +161,7 @@ Le petit coefficient $\nu\dt$ multiplie la dérivée d'ordre le plus élevé~: c
 près des parois une couche limite numérique d'épaisseur $\sqrt{\nu\dt}$, où $\pp$ passe de la vraie dérivée normale à
 0. C'est elle qui limite la précision de la méthode~: pour une solution régulière, l'erreur est en $O(\dt)$ sur la
 vitesse en norme $L^2$, mais seulement en $O(\dt^{1/2})$ d'après la théorie sur la pression en norme $L^2$ et sur
-$\um$ en norme $H^1$~\cite{gms}.
+$\um$ en norme $H^1$.
 
 %=====================================================================
 \section{Mise en œuvre sous \ff{}~: cavité entraînée}
@@ -170,7 +169,7 @@ $\um$ en norme $H^1$~\cite{gms}.
 Le domaine est $\Omega = (0,1)^2$. Le couvercle $y = 1$ se déplace à la vitesse $u = (1,0)$, les trois autres
 parois sont fixes, et le fluide part du repos. Avec $U = L = 1$, on a $Re = 1/\nu$. On étudie $Re = 100$, 400 et
 1000, pour lesquels l'écoulement devient stationnaire~; les profils de référence sont ceux de Ghia et
-al.~\cite{ghia}. Chaque calcul s'arrête à l'état stationnaire, quand $\norm{\um-u^{n-1/2}}/\dt < 10^{-6}$, ou au
+al.. Chaque calcul s'arrête à l'état stationnaire, quand $\norm{\um-u^{n-1/2}}/\dt < 10^{-6}$, ou au
 temps final $T = 20$, 50, 100 pour $Re = 100$, 400, 1000.
 
 \subsection{Question 1~: maillage et espaces d'éléments finis}
@@ -279,7 +278,7 @@ $\Gamma$.
 
 \paragraph{Nombre de Reynolds.} Quand $Re$ augmente (figure~\ref{fig:reynolds}), le centre du tourbillon principal
 descend vers le centre de la cavité~: $(0{,}609~;\ 0{,}742)$, $(0{,}555~;\ 0{,}609)$ puis $(0{,}531~;\ 0{,}570)$, à
-comparer à $(0{,}531~;\ 0{,}565)$ pour $Re = 1000$ selon Botella et Peyret~\cite{notus}. Les tourbillons secondaires
+comparer à $(0{,}531~;\ 0{,}565)$ pour $Re = 1000$ selon Botella et Peyret. Les tourbillons secondaires
 grossissent, et à $Re = 1000$ le cœur du tourbillon tourne presque comme un solide. Les profils sur les axes médians
 (figure~\ref{fig:ghia}) deviennent plus raides près des parois~: les couches limites s'amincissent.
 
@@ -296,7 +295,7 @@ principal (minimum de $\psi$).}
 \centering
 \includegraphics[width=0.72\textwidth]{q4_ghia.png}
 \caption{Vitesse sur les axes médians à l'état stationnaire ($n = 64$, $\dt = 0{,}01$)~: $u_1(0{,}5~;y)$ (gauche) et
-$u_2(x~;0{,}5)$ (droite). Traits~: Chorin--Temam~; symboles~: Ghia et al.~\cite{ghia} (table I).}
+$u_2(x~;0{,}5)$ (droite). Traits~: Chorin--Temam~; symboles~: Ghia et al. (table I).}
 \label{fig:ghia}
 \end{figure}
 
@@ -309,7 +308,7 @@ de 7 et 9\,\%). L'écart ne vient pas du maillage mais du pas de temps, comme le
 \includegraphics[width=\textwidth]{q4_dt_h.png}
 \caption{(a)~$u_1(0{,}5~;y)$ à l'état stationnaire, $Re = 1000$, $n = 32$, pour quatre pas de temps (du plus clair au
 plus foncé~: $\dt = 0{,}04$ à $0{,}005$)~; symboles~: Ghia. (b)~Énergie cinétique finale en fonction de $\dt$, $n = 32$~;
-tirets~: valeur de référence à $Re = 1000$ (Bruneau et Saad~\cite{notus}). (c)~Minimum de $u_1(0{,}5~;y)$ à $Re = 100$~:
+tirets~: valeur de référence à $Re = 1000$ (Bruneau et Saad). (c)~Minimum de $u_1(0{,}5~;y)$ à $Re = 100$~:
 points, $\dt = 0{,}01$ et $n = 16$ à 64~; tirets, $n = 32$ et les quatre pas de temps.}
 \label{fig:dt-h}
 \end{figure}
@@ -383,7 +382,7 @@ tirets gris~: pente $3/4$.}
 \includegraphics[width=\textwidth]{q6_energie.png}
 \caption{Énergie cinétique $E(t) = \frac12\norm{\up}^2$. (a)~$n = 32$, $\dt = 0{,}005$, pour les trois nombres de
 Reynolds. (b)~Mêmes courbes aux temps courts, en échelle logarithmique~; tirets~: $\frac{2-\sqrt2}{\sqrt\pi}\sqrt{\nu t}$.
-(c)~$Re = 1000$, $n = 32$, quatre pas de temps~; tirets~: énergie stationnaire de référence~\cite{notus}.}
+(c)~$Re = 1000$, $n = 32$, quatre pas de temps~; tirets~: énergie stationnaire de référence.}
 \label{fig:energie}
 \end{figure}
 
@@ -492,7 +491,7 @@ FreeFem++ stocke aussi les blocs nuls entre $u_1$ et $u_2$.}
 \centering
 \includegraphics[width=0.68\textwidth]{p3_profils.png}
 \caption{Vitesse sur les axes médians à l'état stationnaire, $n = 64$~: Chorin--Temam ($\dt = 0{,}01$, traits
-pleins), couplé ($\dt = 0{,}05$, tirets orange) et Ghia et al.~\cite{ghia} (symboles).}
+pleins), couplé ($\dt = 0{,}05$, tirets orange) et Ghia et al. (symboles).}
 \label{fig:profils}
 \end{figure}
 
@@ -653,7 +652,7 @@ jusqu'à un résidu relatif de $10^{-8}$.}
   multigrille, de coût $O(N)$. L'étape 3 (masse) se résout par gradient conjugué en quelques itérations.
 \item \textbf{Couplé.} Pour les grands problèmes, et en 3D, la LU devient trop coûteuse. On utilise alors GMRES
   préconditionné par blocs, avec une approximation du complément de Schur
-  $S^{-1}\approx\nu M_p^{-1}+\frac1{\dt}L^{-1}$ (Cahouet--Chabard~\cite{cc}). Le nombre d'itérations ne dépend pas de $h$
+  $S^{-1}\approx\nu M_p^{-1}+\frac1{\dt}L^{-1}$ (Cahouet--Chabard). Le nombre d'itérations ne dépend pas de $h$
   (tableau~\ref{tab:complexite}, bas~: 21 à 25 pour $\dt = 0{,}01$). Il augmente quand $\dt$ et $Re$ augmentent (jusqu'à
   103), car la convection n'est pas prise en compte dans ce préconditionneur. D'autres voies sont l'algorithme
   d'Uzawa (TP2) et la réutilisation d'une factorisation sur plusieurs pas.
@@ -676,18 +675,5 @@ jusqu'à un résidu relatif de $10^{-8}$.}
   $\nabla p^n$ à l'étape 1), testée en complément, garde le coût d'un pas de Chorin--Temam et retrouve exactement
   l'état stationnaire du couplé ($E = 0{,}04447$ à $Re = 1000$, $n = 32$).
 \end{itemize}
-
-
-\begin{thebibliography}{9}
-\bibitem{gms} J.-L. Guermond, P. Minev, J. Shen, \emph{An overview of projection methods for incompressible flows},
-Comput. Methods Appl. Mech. Engrg. 195 (2006), 6011--6045 (théorème 3.1 et remarque 3.1).
-\bibitem{ghia} U. Ghia, K. N. Ghia, C. T. Shin, \emph{High-Re solutions for incompressible flow using the
-Navier--Stokes equations and a multigrid method}, J. Comput. Phys. 48 (1982), 387--411.
-\bibitem{notus} Valeurs de référence pour $Re = 1000$ (C.-H. Bruneau, M. Saad, Computers \& Fluids 35 (2006) 326--348~;
-O. Botella, R. Peyret, Computers \& Fluids 27 (1998) 421--433), reprises par la documentation de validation du code
-Notus~: \url{https://doc.notus-cfd.org/d3/d8c/group__doc__validation__driven__cavity.html}.
-\bibitem{cc} J. Cahouet, J.-P. Chabard, \emph{Some fast 3D finite element solvers for the generalized Stokes problem},
-Int. J. Numer. Methods Fluids 8 (1988), 869--895.
-\end{thebibliography}
 
 \end{document}
