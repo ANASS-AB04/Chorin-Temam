@@ -10,6 +10,7 @@
 \usepackage{caption}
 \usepackage{xcolor}
 \usepackage{tikz}
+\usepackage{listings}
 \usepackage[hidelinks]{hyperref}
 
 \graphicspath{{../figures/}}
@@ -20,6 +21,8 @@
 \setlength{\parskip}{0.4em}
 \setlength{\parindent}{0pt}
 \setlength{\emergencystretch}{2em}
+\lstset{basicstyle=\ttfamily\small, columns=fullflexible, keepspaces=true, frame=single,
+        rulecolor=\color{gray!60}, xleftmargin=1.2em, framexleftmargin=0.6em, aboveskip=0.6em, belowskip=0.6em}
 
 \newcommand{\ff}{\texttt{FreeFem++}}
 \newcommand{\R}{\mathbb{R}}
@@ -161,11 +164,530 @@ près des parois une couche limite numérique d'épaisseur $\sqrt{\nu\dt}$, où 
 vitesse en norme $L^2$, mais seulement en $O(\dt^{1/2})$ d'après la théorie sur la pression en norme $L^2$ et sur
 $\um$ en norme $H^1$~\cite{gms}.
 
-% Partie 2 (a rediger avec les resultats des calculs)
+%=====================================================================
+\section{Mise en œuvre sous \ff{}~: cavité entraînée}
+
+Le domaine est $\Omega = (0,1)^2$. Le couvercle $y = 1$ se déplace à la vitesse $u = (1,0)$, les trois autres
+parois sont fixes, et le fluide part du repos. Avec $U = L = 1$, on a $Re = 1/\nu$. On étudie $Re = 100$, 400 et
+1000, pour lesquels l'écoulement devient stationnaire~; les profils de référence sont ceux de Ghia et
+al.~\cite{ghia}. Chaque calcul s'arrête à l'état stationnaire, quand $\norm{\um-u^{n-1/2}}/\dt < 10^{-6}$, ou au
+temps final $T = 20$, 50, 100 pour $Re = 100$, 400, 1000.
+
+\subsection{Question 1~: maillage et espaces d'éléments finis}
+
+On utilise le maillage structuré \texttt{square(n,n,flags=3)} ($n^2$ carrés coupés en deux triangles), avec
+$n = 64$ pour les figures et $n = 32$ pour les études paramétriques. Les espaces sont ceux de Taylor--Hood~:
+\[
+V_h = \{v\in C^0(\bar\Omega)^2,\ v|_K\in\mathbb{P}_2^2\},\qquad Q_h = \{q\in C^0(\bar\Omega),\ q|_K\in\mathbb{P}_1\}.
+\]
+Ce couple vérifie la condition inf-sup discrète avec une constante $\beta_h$ indépendante de $h$, ce qui garantit
+une pression stable~; l'élément $\mathbb{P}_2$ approche bien les couches limites de vitesse. Avec $n = 64$, on a
+$129\times129$ nœuds de vitesse, comme la grille la plus utilisée par Ghia et al.
+
+L'option \texttt{flags=3} change l'orientation des diagonales dans deux coins (figure~\ref{fig:maillage}). Avec
+l'orientation par défaut, les coins $(0,1)$ et $(1,0)$ portent un triangle dont les trois sommets sont au bord~:
+la vitesse y est presque entièrement imposée et contrôle mal la pression. La constante inf-sup, calculée comme au
+TP2, passe de $\beta_h^2 = 0{,}133$ à $0{,}192$ ($n = 32$)~; elle ne dépend presque pas de $n$ (0,197 à $n = 8$).
+De plus, le coin $(0,1)$ est l'un des deux coins singuliers de la cavité.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{q1_maillage.png}
+\caption{Maillages \texttt{square(8,8)}. Gauche~: orientation par défaut~; en orange, les triangles dont les trois
+sommets sont au bord. Droite~: \texttt{flags=3}, retenu. Dans les titres, constante inf-sup $\beta_h^2$ de
+$\mathbb{P}_2/\mathbb{P}_1$ pour $n = 32$.}
+\label{fig:maillage}
+\end{figure}
+
+\subsection{Question 2~: les trois étapes sous \ff{}}
+
+Soit $V_h^0 = V_h\cap H^1_0(\Omega)^2$ et $V_h^\tau = \{v\in V_h~:\ v\cdot n = 0\text{ sur }\Gamma\}$. Un pas de temps
+s'écrit~:
+\begin{enumerate}
+\item trouver $\um\in V_h$, égal à la vitesse imposée sur $\Gamma$, tel que pour tout $v\in V_h^0$
+\[
+\tfrac1{\dt}(\um,v)+\nu(\nabla\um,\nabla v)+c(u^n;\um,v) = \tfrac1{\dt}(u^n,v),
+\]
+avec $c(a;w,v) = ((a\cdot\nabla)w,v)+\tfrac12((\dive a)\,w,v)$~;
+\item trouver $\pp\in Q_h$ tel que $\dt\,(\nabla\pp,\nabla q) = (\um,\nabla q)$ pour tout $q\in Q_h$, forme faible
+  de~\eqref{eq:poisson}~;
+\item trouver $\up\in V_h^\tau$ tel que $(\up,v) = (\um-\dt\,\nabla\pp,v)$ pour tout $v\in V_h^\tau$.
+\end{enumerate}
+\begin{itemize}
+\item \textbf{Convection.} Elle est linéarisée avec $u^n$, comme dans l'énoncé. Le terme $\frac12(\dive u^n)$ rend
+  $c(u^n;\cdot,\cdot)$ antisymétrique, alors que $u^n_h$ n'est pas exactement à divergence nulle~; on garde ainsi la
+  stabilité en énergie de la figure~\ref{fig:proj} sans condition sur $\dt$.
+\item \textbf{Étape 3.} En éléments finis, $\nabla\pp$ est constant par triangle~: $\um-\dt\nabla\pp$ n'est pas dans
+  $V_h$. On le projette dans $L^2$ sur $V_h^\tau$, analogue discret de $H$~: seule la composante normale est imposée.
+  Le tableau~\ref{tab:etape3} compare ce choix à une projection sans condition et à l'interpolation nodale
+  \texttt{u1 = w1 - dt*dx(p)}. Il donne la plus petite divergence faible et une vitesse normale nulle au bord.
+\item \textbf{Pression.} Le problème de Neumann est rendu inversible par un terme $10^{-10}(p,q)$, puis on retire la
+  moyenne de $\pp$.
+\item \textbf{Solveurs.} La matrice de l'étape 1 change à chaque pas mais elle est dominée par $M/\dt$~: elle est
+  résolue par GMRES préconditionné par sa diagonale, ou par LU (UMFPACK) si $\nu\dt/h^2 > 1$ ou $\dt/h > 4$. Les matrices des
+  étapes 2 et 3 sont constantes~: elles sont factorisées une seule fois.
+\end{itemize}
+
+\begin{table}[H]
+\centering\small
+\input{../results/tables/etape3.tex}
+\caption{Trois réalisations de l'étape 3 ($Re = 100$, $n = 32$, $\dt = 0{,}02$, état final). Divergence faible~:
+$\norm{\Pi_h\dive\up}$, $\Pi_h$ étant la projection $L^2$ sur $Q_h$. Hors coins~: $\norm{\dive\up}$ sur $\Omega$
+privé des carrés $[0,\frac18]\times[\frac78,1]$ et $[\frac78,1]\times[\frac78,1]$. Glissement~:
+$\norm{(\up-\um)\cdot\tau}_{L^2(\Gamma)}$. Fuite~: $\norm{\up\cdot n}_{L^2(\Gamma)}$.}
+\label{tab:etape3}
+\end{table}
+
+Le code (\texttt{src/lib/chorin.idp}) passe des tests unitaires~: inégalité d'énergie vérifiée pour $\dt = 0{,}1$,
+1 et 10, compatibilité de~\eqref{eq:poisson} à $10^{-16}$, $(\um-\dt\nabla\pp,\nabla q) = 0$ à $10^{-15}$, et ordre
+0,92 en $\dt$ sur une solution manufacturée. Le cœur d'un pas de temps est~:
+\begin{lstlisting}
+matrix A = vA(Uh, Uh, tgv=-1);              // M/dt + nu K + C(u^n)
+w1[] = A^-1*b1;  w2[] = A^-1*b2;            // etape 1, b = M u^n/dt + valeurs au bord
+real[int] d = Dx*w1[];  real[int] dd = Dy*w2[];
+d += dd;  d *= 1./dt;
+p[] = L^-1*d;                               // etape 2 : (w, grad q)/dt
+real[int] r1 = Gx*p[]; r1 *= -dt; r1 .*= libre1;
+u1[] = Mn1^-1*r1; u1[] += w1[];             // etape 3 (idem u2), u.n = 0
+\end{lstlisting}
+
+\subsection{Question 3~: champs de vitesse et de pression}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{q3_champs.png}
+\caption{$Re = 400$, $n = 64$, $\dt = 0{,}01$, à $t = 1$, 5, 10 et à l'état stationnaire ($t = 45{,}7$). Haut~: module
+de la vitesse et lignes de courant (isovaleurs de la fonction de courant $\psi$~; gris~: $\psi<0$, rouge~:
+$\psi>0$). Bas~: pression de moyenne nulle, en échelle logarithmique symétrique.}
+\label{fig:champs}
+\end{figure}
+
+La fonction de courant est calculée à partir de $\up$ par $-\Delta\psi = \partial_xu_2-\partial_yu_1$, $\psi = 0$ sur
+$\Gamma$.
+\begin{itemize}
+\item \textbf{Vitesse.} Au début, le mouvement reste confiné sous le couvercle et le tourbillon se forme près du
+  coin supérieur droit ($t = 1$). Il descend ensuite vers le centre de la cavité~; un tourbillon secondaire, qui
+  tourne en sens inverse, apparaît dans le coin inférieur droit ($t = 5$), puis un autre dans le coin inférieur
+  gauche ($t = 10$). L'écoulement est stationnaire vers $t\approx46$.
+\item \textbf{Pression.} Elle est minimale au centre du tourbillon, où elle équilibre la force centrifuge. Elle est
+  très grande au coin supérieur droit, où le fluide entraîné vient heurter la paroi, et très négative au coin
+  supérieur gauche. En ces deux coins, la vitesse imposée est discontinue et la pression est singulière (en $1/r$,
+  comme au TP2), d'où l'échelle logarithmique.
+\end{itemize}
+
+\subsection{Question 4~: influence du nombre de Reynolds, du pas de temps et du maillage}
+
+\paragraph{Nombre de Reynolds.} Quand $Re$ augmente (figure~\ref{fig:reynolds}), le centre du tourbillon principal
+descend vers le centre de la cavité~: $(0{,}609~;\ 0{,}742)$, $(0{,}555~;\ 0{,}609)$ puis $(0{,}531~;\ 0{,}570)$, à
+comparer à $(0{,}531~;\ 0{,}565)$ pour $Re = 1000$ selon Botella et Peyret~\cite{notus}. Les tourbillons secondaires
+grossissent, et à $Re = 1000$ le cœur du tourbillon tourne presque comme un solide. Les profils sur les axes médians
+(figure~\ref{fig:ghia}) deviennent plus raides près des parois~: les couches limites s'amincissent.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{q4_reynolds.png}
+\caption{Lignes de courant à l'état stationnaire pour $Re = 100$, 400, 1000 ($n = 64$, $\dt = 0{,}01$). Gris~:
+tourbillon principal ($\psi<0$)~; rouge~: tourbillons secondaires ($\psi>0$)~; point bleu~: centre du tourbillon
+principal (minimum de $\psi$).}
+\label{fig:reynolds}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{q4_ghia.png}
+\caption{Vitesse sur les axes médians à l'état stationnaire ($n = 64$, $\dt = 0{,}01$)~: $u_1(0{,}5~;y)$ (gauche) et
+$u_2(x~;0{,}5)$ (droite). Traits~: Chorin--Temam~; symboles~: Ghia et al.~\cite{ghia} (table I).}
+\label{fig:ghia}
+\end{figure}
+
+À $Re = 100$, les profils coïncident avec ceux de Ghia. À $Re = 400$ et 1000, Chorin--Temam sous-estime le
+contre-courant~: le minimum de $u_1$ vaut $-0{,}305$ et $-0{,}350$, contre $-0{,}327$ et $-0{,}383$ pour Ghia (écarts
+de 7 et 9\,\%). L'écart ne vient pas du maillage mais du pas de temps, comme le montre la suite.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{q4_dt_h.png}
+\caption{(a)~$u_1(0{,}5~;y)$ à l'état stationnaire, $Re = 1000$, $n = 32$, pour quatre pas de temps (du plus clair au
+plus foncé~: $\dt = 0{,}04$ à $0{,}005$)~; symboles~: Ghia. (b)~Énergie cinétique finale en fonction de $\dt$, $n = 32$~;
+tirets~: valeur de référence à $Re = 1000$ (Bruneau et Saad~\cite{notus}). (c)~Minimum de $u_1(0{,}5~;y)$ à $Re = 100$~:
+points, $\dt = 0{,}01$ et $n = 16$ à 64~; tirets, $n = 32$ et les quatre pas de temps.}
+\label{fig:dt-h}
+\end{figure}
+
+\paragraph{Pas de temps.} Le schéma est stable pour tous les pas testés, mais l'état stationnaire dépend de $\dt$
+(figure~\ref{fig:dt-h}). Plus $\dt$ est grand, plus le tourbillon est affaibli~: à $Re = 1000$, l'énergie finale
+passe de 0,0279 ($\dt = 0{,}04$) à 0,0403 ($\dt = 0{,}005$), pour une référence de 0,0445. L'effet croît avec $Re$~:
+entre les mêmes pas de temps, l'énergie varie de 8\,\% à $Re = 100$ et de 45\,\% à $Re = 1000$.
+
+L'explication est l'équation~\eqref{eq:split}~: le terme de découpage $\dt(u^n\cdot\nabla)\nabla\pp$ ne s'annule pas à
+l'état stationnaire. Son effet se lit sur l'énergie. On teste l'étape 1 par $\um$~; à l'état stationnaire,
+$u^n = \up = \um-\dt\nabla\pp$ et $(\um,\nabla\pp) = \dt\norm{\nabla\pp}^2$ par~\eqref{eq:poisson}, donc
+\begin{equation}\label{eq:bilan}
+P = \nu\norm{\nabla\um}^2+\dt\,\norm{\nabla\pp}^2 ,
+\end{equation}
+où $P$ est la puissance fournie par le couvercle. Le second terme est une dissipation purement numérique. Le bilan
+est vérifié à six chiffres sur tous les calculs. À $Re = 1000$, la dissipation numérique vaut 25\,\% de la
+dissipation visqueuse pour $\dt = 0{,}04$, et encore 8\,\% pour $\dt = 0{,}005$.
+
+\paragraph{Maillage.} À $\dt = 0{,}01$, passer de $n = 16$ à $n = 64$ ne change le minimum de $u_1$ que de
+$3\cdot10^{-4}$, alors que passer de $\dt = 0{,}04$ à $0{,}005$ le change de $1{,}3\cdot10^{-2}$
+(figure~\ref{fig:dt-h}c). Dès $n = 32$, l'erreur est dominée par le pas de temps~: raffiner le maillage ne sert à
+rien si l'on ne réduit pas $\dt$. De même, à $Re = 1000$ et $\dt = 0{,}01$, $n = 32$ et $n = 64$ donnent le même
+minimum ($-0{,}350$).
+
+\subsection{Question 5~: contrainte d'incompressibilité}
+
+On mesure trois quantités, pour $\um$ et pour $\up$ (tableau~\ref{tab:div}, figure~\ref{fig:div})~: la divergence
+faible $\norm{\Pi_h\dive u}$, que la projection discrète annule pour $\um-\dt\nabla\pp$~; la divergence élémentaire
+$\norm{\dive u}$ sur $\Omega$~; et cette même norme hors des deux coins supérieurs. Pour séparer l'effet des coins,
+on refait les calculs avec un couvercle régularisé, $u_1(x,1) = 16x^2(1-x)^2$, sans discontinuité.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{q5_divergence.png}
+\caption{Divergence, $Re = 100$, $n = 32$. (a)~$|\dive\um|$ à l'état stationnaire, $\dt = 0{,}01$, échelle
+logarithmique. (b)~Divergence faible et divergence hors coins de $\um$ (traits pleins) et de $\up$ (tirets) au cours
+du temps. (c)~$\norm{\dive\um}$ hors coins à l'état final en fonction de $\dt$, couvercle constant et régularisé~;
+tirets gris~: pente $3/4$.}
+\label{fig:div}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\input{../results/tables/divergence.tex}
+\caption{Normes $L^2$ de la divergence à l'état final ($Re = 100$, $n = 32$).}
+\label{tab:div}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Où.} La divergence de $\um$ se concentre le long des parois et aux deux coins supérieurs
+  (figure~\ref{fig:div}a)~: c'est la couche limite de pression de la question 2 de la partie 1, où
+  $\dive\um = \dt\,\Delta\pp$.
+\item \textbf{Effet de l'étape 3.} Elle divise la divergence faible par 5 à 8, mais ne réduit presque pas la divergence
+  élémentaire hors coins ($4{,}1\cdot10^{-2}$ contre $4{,}3\cdot10^{-2}$ à $\dt = 0{,}01$). En effet, $\nabla\pp$ est
+  constant par triangle~: la projection discrète impose la contrainte au sens faible, pas point par point.
+\item \textbf{Coins.} Avec le couvercle constant, $\norm{\dive u}$ sur $\Omega$ reste voisine de 1 quel que soit $\dt$~:
+  près des coins, $|\nabla u|\sim1/r$ et cette norme ne tend pas vers 0. Avec le couvercle régularisé, elle tombe à
+  $2\cdot10^{-2}$.
+\item \textbf{Pas de temps.} Hors coins, $\norm{\dive\um}$ décroît comme $\dt^{0{,}65}$ (couvercle constant) et
+  $\dt^{0{,}73}$ (régularisé). C'est l'ordre attendu~: dans une couche d'épaisseur $\ell = \sqrt{\nu\dt}$,
+  $\Delta\pp\sim\ell^{-1}$, donc $\norm{\dive\um} = \dt\norm{\Delta\pp}\sim\dt\,\ell^{-1}\ell^{1/2}\propto\dt^{3/4}$.
+\item \textbf{Maillage.} À $\dt = 0{,}01$, la divergence hors coins vaut $8{,}2\cdot10^{-2}$ pour $n = 16$, puis
+  $4{,}3$, $4{,}1$ et $4{,}0\cdot10^{-2}$ pour $n = 32$, 48, 64~: elle est elle aussi limitée par $\dt$.
+\end{itemize}
+
+\subsection{Question 6~: énergie cinétique}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{q6_energie.png}
+\caption{Énergie cinétique $E(t) = \frac12\norm{\up}^2$. (a)~$n = 32$, $\dt = 0{,}005$, pour les trois nombres de
+Reynolds. (b)~Mêmes courbes aux temps courts, en échelle logarithmique~; tirets~: $\frac{2-\sqrt2}{\sqrt\pi}\sqrt{\nu t}$.
+(c)~$Re = 1000$, $n = 32$, quatre pas de temps~; tirets~: énergie stationnaire de référence~\cite{notus}.}
+\label{fig:energie}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{Démarrage.} Le couvercle met d'abord en mouvement une couche d'épaisseur $\sqrt{\nu t}$ (premier
+  problème de Stokes), d'où $E(t)\approx\frac{2-\sqrt2}{\sqrt\pi}\sqrt{\nu t}$ aux temps courts. À $Re = 100$, la courbe
+  suit cette pente $1/2$ (figure~\ref{fig:energie}b). À $Re = 1000$, la couche est d'abord plus fine que la maille et
+  $E$ est surestimée au début.
+\item \textbf{Établissement.} L'énergie croît puis se stabilise. L'état stationnaire est atteint d'autant plus tard
+  que $Re$ est grand~: $t\approx20$, 46 et 60 pour $Re = 100$, 400 et 1000. Le temps de diffusion visqueuse est en
+  effet proportionnel à $1/\nu = Re$.
+\item \textbf{Niveau final.} Il croît avec $Re$ (0,0339, 0,0388, 0,0403), car le fluide est moins freiné. À
+  $Re = 1000$, il dépend nettement de $\dt$ (figure~\ref{fig:energie}c) et reste sous la référence 0,0445~: c'est la
+  dissipation numérique $\dt\norm{\nabla\pp}^2$ du bilan~\eqref{eq:bilan}.
+\end{itemize}
+
+%=====================================================================
+\section{Comparaison avec une approche semi-implicite couplée}
+
+On résout maintenant le schéma~(5) de l'énoncé, où la vitesse et la pression sont calculées ensemble à chaque pas.
+Les deux méthodes partagent le même maillage, les mêmes espaces et le même traitement de la convection~; seule la
+façon d'imposer $\dive u = 0$ diffère.
+
+\subsection{Question 1~: formulation variationnelle}
+
+On multiplie l'équation de quantité de mouvement par $v\in H^1_0(\Omega)^2$ et on intègre par parties~; les termes de
+bord sont nuls car $v = 0$ sur $\Gamma$. On multiplie la contrainte par $q\in L^2_0(\Omega)$. On cherche donc
+$\up\in H^1(\Omega)^2$, égal à la vitesse imposée sur $\Gamma$, et $\pp\in L^2_0(\Omega)$ tels que
+\begin{equation}\label{eq:couple}
+\left\{\begin{aligned}
+a(\up,v)+b(v,\pp) &= \tfrac1{\dt}(u^n,v)+(f^{n+1},v) && \forall v\in H^1_0(\Omega)^2,\\
+b(\up,q) &= 0 && \forall q\in L^2_0(\Omega),
+\end{aligned}\right.
+\end{equation}
+avec $a(u,v) = \frac1{\dt}(u,v)+\nu(\nabla u,\nabla v)+c(u^n;u,v)$ et $b(v,q) = -(q,\dive v)$. Avec la forme
+antisymétrique $c$ de la partie 2, $a(v,v) = \frac1{\dt}\norm v^2+\nu\norm{\nabla v}^2$~: $a$ est coercive. Avec la
+condition inf-sup sur $b$, le théorème de Brezzi donne une solution unique à chaque pas, pour tout $\dt$. C'est un
+problème de point-selle~: la pression est le multiplicateur de Lagrange de la contrainte.
+
+\subsection{Question 2~: espaces d'éléments finis}
+
+Le problème discret n'est bien posé, avec une pression stable, que si $V_h\times Q_h$ vérifie la condition inf-sup
+discrète uniformément en $h$. On garde le couple de Taylor--Hood $\mathbb{P}_2/\mathbb{P}_1$ de la partie 2
+($\beta_h^2\approx0{,}19$ sur notre maillage). Un couple d'ordre égal comme $\mathbb{P}_1/\mathbb{P}_1$ ne la vérifie
+pas et donne des oscillations de pression (TP2). Utiliser les mêmes espaces que pour Chorin--Temam rend en outre la
+comparaison directe.
+
+\subsection{Question 3~: mise en œuvre}
+
+Les trois inconnues sont regroupées dans un seul espace \texttt{fespace Wh(Th, [P2, P2, P1])}. À chaque pas, on
+assemble et on résout un seul système par une factorisation LU (UMFPACK). On ajoute $-\varepsilon(p,q)$ à la seconde
+équation, avec $\varepsilon = 10^{-10}$~: la matrice devient inversible et la moyenne de $p$ est fixée.
+\begin{lstlisting}
+varf vK([a1,a2,r], [v1,v2,q]) = int2d(Th)((a1*v1 + a2*v2)/dt
+      + nu*(grad(a1)'*grad(v1) + grad(a2)'*grad(v2))
+      + conv(u1,u2,a1,v1) + conv(u1,u2,a2,v2)
+      - r*(dx(v1) + dy(v2)) - q*(dx(a1) + dy(a2)) - 1e-10*r*q)
+      + on(1,2,3,4, a1=0, a2=0);
+matrix K = vK(Wh, Wh, tgv=-1);  set(K, solver=UMFPACK);
+x[] = K^-1*b;                                // b = M u^n/dt et valeurs au bord
+\end{lstlisting}
+Le code est validé de trois façons. D'abord, sur un test de patch ($u = (y^2,x^2)$ et $p = x+y-1$ sont dans
+$V_h\times Q_h$), l'erreur vaut $3\cdot10^{-11}$. Ensuite, les ordres de convergence sont les ordres théoriques
+(question 7). Enfin, à $Re = 1000$, les grandeurs de référence sont retrouvées à mieux que 1\,\% près
+(tableau~\ref{tab:valid}), et les profils passent par les points de Ghia pour les trois nombres de Reynolds
+(figure~\ref{fig:profils}).
+
+\begin{table}[H]
+\centering\small
+\input{../results/tables/validation_couple.tex}
+\caption{Schéma couplé à l'état stationnaire, $Re = 1000$, $n = 64$, $\dt = 0{,}05$.}
+\label{tab:valid}
+\end{table}
+
+\subsection{Question 4~: formulations et systèmes linéaires}
+
+\begin{itemize}
+\item \textbf{Formulations.} Le couplé résout un seul problème de point-selle en $(u,p)$, où la contrainte est
+  imposée par le multiplicateur $p$. Chorin--Temam résout trois problèmes sans contrainte~: une advection--diffusion
+  en $u$ (sans $p$), un problème de Poisson en $p$ et une projection $L^2$ (matrice de masse).
+\item \textbf{Systèmes.} Avec $A = \frac1{\dt}M+\nu K+C(u^n)$ (bloc par composante), $B$ la matrice de $-\dive$ et
+  $L$ la matrice de Poisson, le système couplé et sa factorisation par blocs s'écrivent
+  \[
+  \begin{pmatrix}A&B^T\\B&-\varepsilon M_p\end{pmatrix}
+  \begin{pmatrix}U\\P\end{pmatrix}=\begin{pmatrix}R\\0\end{pmatrix},
+  \qquad
+  \begin{pmatrix}A&B^T\\B&0\end{pmatrix}
+  =\begin{pmatrix}A&0\\B&-BA^{-1}B^T\end{pmatrix}\begin{pmatrix}I&A^{-1}B^T\\0&I\end{pmatrix}.
+  \]
+  Chorin--Temam revient à remplacer $A^{-1}$ par $\dt\,M^{-1}$, puis $BM^{-1}B^T$ par $L$~:
+  $AW = R$, $LP = BW/\dt$, $U = W-\dt\,M^{-1}B^TP$. C'est une factorisation LU par blocs \emph{inexacte}. Le résidu
+  $AU+B^TP-R = -\dt(\nu K+C)M^{-1}B^TP$ est la version discrète du terme de découpage de~\eqref{eq:split}.
+\end{itemize}
+
+\begin{table}[H]
+\centering\small
+\input{../results/tables/systemes.tex}
+\caption{Systèmes linéaires résolus à chaque pas ($n = 64$). nnz~: nombre de coefficients stockés. Pour le couplé,
+FreeFem++ stocke aussi les blocs nuls entre $u_1$ et $u_2$.}
+\label{tab:systemes}
+\end{table}
+
+\subsection{Question 5~: comparaison des solutions}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.68\textwidth]{p3_profils.png}
+\caption{Vitesse sur les axes médians à l'état stationnaire, $n = 64$~: Chorin--Temam ($\dt = 0{,}01$, traits
+pleins), couplé ($\dt = 0{,}05$, tirets orange) et Ghia et al.~\cite{ghia} (symboles).}
+\label{fig:profils}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{p3_comparaison.png}
+\caption{États stationnaires des deux méthodes, $n = 64$, Chorin--Temam à $\dt = 0{,}01$, couplé à $\dt = 0{,}05$~;
+une ligne par nombre de Reynolds (100, 400, 1000). Gauche~: lignes de courant (mêmes isovaleurs~; bleu~: CT,
+orange~: couplé). Milieu~: $|u_{CT}-u_{\text{couplé}}|$, échelle logarithmique. Droite~: pression sur l'axe
+$y = 0{,}5$.}
+\label{fig:comparaison}
+\end{figure}
+
+Le couplé est comparé à son état stationnaire, qui ne dépend pas du pas de temps (question 7).
+\begin{itemize}
+\item \textbf{Même écoulement.} Les deux méthodes donnent les mêmes structures~: tourbillon principal et
+  tourbillons de coin, aux mêmes positions.
+\item \textbf{Écart croissant avec $Re$.} L'écart relatif en norme $L^2$ vaut 4\,\%, 6\,\% et 10\,\% pour
+  $Re = 100$, 400 et 1000. Le tourbillon de Chorin--Temam est plus faible~: à $Re = 1000$, $\psi_{\min} = -0{,}105$
+  contre $-0{,}119$, et la vitesse le long des axes est sous-estimée (figure~\ref{fig:profils}). C'est la dissipation
+  numérique de la partie 2.
+\item \textbf{Pression.} Elle a la même forme, mais la dépression au centre du tourbillon est moins profonde pour
+  Chorin--Temam~: $-0{,}054$ contre $-0{,}072$ sur l'axe $y = 0{,}5$ à $Re = 1000$, cohérent avec un tourbillon plus
+  lent.
+\item \textbf{Où.} L'écart local est maximal au coin supérieur droit ($|\Delta u|\approx0{,}3$ à $0{,}4$), où
+  $\up$ glisse sur les parois.
+\end{itemize}
+
+\subsection{Question 6~: contrainte d'incompressibilité}
+
+\begin{table}[H]
+\centering\small
+\input{../results/tables/divergence_comparaison.tex}
+\caption{Normes $L^2$ de la divergence à l'état final ($Re = 100$, $n = 32$, $\dt = 0{,}02$~; définitions du
+tableau~\ref{tab:div}).}
+\label{tab:div-comp}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Divergence faible.} Le couplé impose $(q,\dive u_h) = 0$ pour tout $q\in Q_h$ dans le système même~:
+  elle vaut $10^{-11}$, au lieu de $0{,}15$ pour $\up$ et $0{,}9$ pour $\um$ avec Chorin--Temam.
+\item \textbf{Divergence élémentaire.} Elle n'est nulle pour aucune méthode, car $\dive V_h\not\subset Q_h$ en
+  $\mathbb{P}_2/\mathbb{P}_1$. Hors des coins, elle est 3 à 4 fois plus petite avec le couplé ($2{,}1\cdot10^{-2}$
+  contre $6{,}8\cdot10^{-2}$).
+\item \textbf{Convergence.} Pour le couplé, elle tend vers 0 avec le maillage, comme $h^2$ environ~:
+  $1{,}8\cdot10^{-1}$, $2{,}1\cdot10^{-2}$, $4{,}2\cdot10^{-3}$ et $1{,}0\cdot10^{-3}$ pour $n = 16$, 32, 64 et 128.
+  Pour Chorin--Temam, elle est bornée inférieurement par l'erreur en $\dt$ (partie 2, question 5).
+\item \textbf{Coins.} Sur $\Omega$ entier, la norme reste voisine de 1 pour les deux méthodes à cause de la
+  singularité des coins~; avec le couvercle régularisé, elle descend à $10^{-2}$ pour le couplé.
+\end{itemize}
+
+\subsection{Question 7~: influence du pas de temps et du maillage}
+
+On utilise la solution manufacturée
+\[
+u = \cos t\,\big(\sin^2\pi x\,\sin2\pi y,\ -\sin2\pi x\,\sin^2\pi y\big),\qquad p = \cos t\,\cos\pi x\,\sin\pi y,
+\qquad \nu = 0{,}1.
+\] On a $\partial_np\neq0$ sur les parois $y = 0$ et $y = 1$, ce qui
+révèle la couche limite de pression~; $f$ est calculé en conséquence.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{p3_ordres.png}
+\caption{(a)~Solution manufacturée, $n = 64$, $T = 1$~: erreurs $\norm{u-u_h}$ (ronds) et $\norm{p-p_h}$ (carrés) en
+fonction de $\dt$~; bleu~: Chorin--Temam, orange~: couplé. (b)~Même solution, stationnaire ($\cos t$ remplacé par 1),
+en fonction de $h$~: couplé et Chorin--Temam pour $\dt = 0{,}01$ et $0{,}0025$. (c)~Cavité, $n = 32$~: écart relatif de
+l'énergie finale de Chorin--Temam à celle du couplé, en fonction de $Re\,\dt$.}
+\label{fig:ordres}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{Pas de temps (figure~\ref{fig:ordres}a).} Le couplé est d'ordre 1 pour la vitesse et la pression (pentes
+  1,00 et 0,99). Chorin--Temam est d'ordre 1 pour la vitesse (0,96) mais seulement 0,77 pour la pression~: c'est la
+  couche limite de la partie 1 (0,43 en norme maximale, mais 0,99 à l'intérieur du domaine). À $\dt$ égal,
+  l'erreur du couplé est 9 fois plus petite sur $u$ et 13 fois plus petite sur $p$.
+\item \textbf{Maillage (figure~\ref{fig:ordres}b).} Le couplé atteint les ordres de Taylor--Hood~: 3 pour $u$ en norme
+  $L^2$ et 2 pour $p$ (pentes 2,99 à 3,00 et 2,00 à 2,07). L'erreur de Chorin--Temam cesse de décroître dès $n = 16$~:
+  elle est bloquée par l'erreur de découpage, $6{,}4\cdot10^{-3}$ pour $\dt = 0{,}01$ et $1{,}65\cdot10^{-3}$ pour
+  $\dt = 0{,}0025$, soit un plateau proportionnel à $\dt$.
+\item \textbf{Cavité.} L'état stationnaire du couplé ne dépend pas de $\dt$~: $\dt = 0{,}04$ et $0{,}02$ donnent les
+  mêmes valeurs à quatre chiffres pour les trois $Re$. Il converge en maillage (minimum de $u_1$ à $Re = 100$~:
+  $-0{,}2129$, $-0{,}2139$, puis $-0{,}2140$ de $n = 48$ à 128). Celui de Chorin--Temam s'en écarte de façon
+  proportionnelle à $\dt$. Les trois courbes de la figure~\ref{fig:ordres}c se superposent quand on les trace en
+  fonction de $Re\,\dt$~: l'erreur est contrôlée par ce produit, d'où la nécessité de pas plus petits à grand $Re$.
+\end{itemize}
+
+\subsection{Question 8~: temps de calcul, avantages et inconvénients}
+
+Les temps sont mesurés machine au repos, sur 10 pas de la cavité ($Re = 1000$, $\dt = 0{,}01$), en CPU séquentiel.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{p3_couts.png}
+\caption{(a)~Temps CPU par pas en fonction du nombre total d'inconnues $N$ ($n = 16$ à 128)~: Chorin--Temam avec LU ou
+GMRES à l'étape 1, et couplé (LU)~; pentes en légende. (b)~Répartition du temps d'un pas, $n = 64$. (c)~Solution
+manufacturée, $n = 64$~: erreur en fonction du temps de calcul (nombre de pas multiplié par le temps par pas
+mesuré en (a)).}
+\label{fig:couts}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{À pas égal}, un pas couplé coûte 6 fois plus qu'un pas de Chorin--Temam avec LU et 11 fois plus qu'avec
+  GMRES à $n = 64$ (1,61~s contre 0,28 et 0,14~s)~; à $n = 128$, 6 et 13 fois. La factorisation du système couplé
+  représente 70\,\% de son temps. Pour Chorin--Temam, les étapes 2 et 3 réutilisent leurs factorisations et ne coûtent
+  presque rien~; le temps est dominé par l'assemblage de la convection et par l'étape 1.
+\item \textbf{À précision égale}, le bilan s'inverse~: sur la solution manufacturée, le couplé atteint la même erreur
+  environ 1,5 fois plus vite (figure~\ref{fig:couts}c), car Chorin--Temam a besoin d'un pas de temps beaucoup plus
+  petit. Sur la cavité, l'écart est encore plus marqué à grand $Re$, puisque l'erreur de Chorin--Temam croît comme
+  $Re\,\dt$. Pour un état stationnaire, le couplé peut même prendre de grands pas ($\dt = 0{,}5$ dans l'étude en
+  maillage).
+\end{itemize}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}p{2.3cm}p{6.7cm}p{6.7cm}@{}}
+\toprule
+ & avantages & inconvénients \\
+\midrule
+Chorin--Temam &
+trois petits problèmes elliptiques~; deux matrices constantes, factorisées une fois~; pas de condition inf-sup pour
+résoudre chaque étape~; pas 6 à 13 fois moins cher &
+erreur de découpage en $O(\dt)$, présente même à l'état stationnaire et croissante avec $Re$~; condition
+$\partial_np = 0$ artificielle (pression d'ordre 3/4)~; contrainte seulement faible, glissement aux parois \\[0.3em]
+couplé &
+pas d'erreur de découpage~: état stationnaire indépendant de $\dt$, grands pas possibles~; contrainte discrète
+exacte~; ordre 1 en temps sur la pression &
+système de point-selle indéfini, deux fois plus grand, à refactoriser à chaque pas~; coût et mémoire du solveur
+direct qui croissent vite avec $N$~; espaces vérifiant l'inf-sup obligatoires \\
+\bottomrule
+\end{tabular}
+\caption{Avantages et inconvénients des deux approches.}
+\label{tab:avantages}
+\end{table}
+
+\subsection{Question 9~: complexité des systèmes et stratégies de résolution}
+
+\begin{table}[H]
+\centering\small
+\input{../results/tables/complexite.tex}
+
+\medskip
+\input{../results/tables/solveurs.tex}
+\caption{Haut~: exposant $\alpha$ du temps par pas ($\sim N^\alpha$, trois plus grands maillages) et temps mesurés.
+Bas~: produits matrice--vecteur de GMRES préconditionné par blocs (Cahouet--Chabard) pour le système couplé,
+jusqu'à un résidu relatif de $10^{-8}$.}
+\label{tab:complexite}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Complexité.} Les deux méthodes ont $N\approx9n^2$ inconnues (tableau~\ref{tab:systemes}), mais le
+  système couplé est indéfini et sa matrice a six fois plus de coefficients que celle de l'étape 1. Une LU creuse coûte $O(N^{3/2})$ opérations en 2D et $O(N^2)$
+  en 3D. On mesure entre $n = 64$ et 128 un exposant de 1,30 pour la résolution du système couplé et de 1,26 pour la
+  LU de l'étape 1. Les exposants globaux du tableau sont plus petits parce que l'assemblage, linéaire en $N$, pèse
+  encore beaucoup à ces tailles.
+\item \textbf{Chorin--Temam.} Chaque étape relève d'un solveur itératif standard. L'étape 1 est bien conditionnée
+  (dominée par $M/\dt$)~: GMRES avec un préconditionneur diagonal suffit et divise déjà le temps de l'étape par 4 à
+  $n = 128$. L'étape 2 est un laplacien, de conditionnement $O(h^{-2})$~: gradient conjugué préconditionné par
+  multigrille, de coût $O(N)$. L'étape 3 (masse) se résout par gradient conjugué en quelques itérations.
+\item \textbf{Couplé.} Pour les grands problèmes, et en 3D, la LU devient trop coûteuse. On utilise alors GMRES
+  préconditionné par blocs, avec une approximation du complément de Schur
+  $S^{-1}\approx\nu M_p^{-1}+\frac1{\dt}L^{-1}$ (Cahouet--Chabard~\cite{cc}). Le nombre d'itérations ne dépend pas de $h$
+  (tableau~\ref{tab:complexite}, bas~: 21 à 25 pour $\dt = 0{,}01$). Il augmente quand $\dt$ et $Re$ augmentent (jusqu'à
+  103), car la convection n'est pas prise en compte dans ce préconditionneur. D'autres voies sont l'algorithme
+  d'Uzawa (TP2) et la réutilisation d'une factorisation sur plusieurs pas.
+\end{itemize}
+
+%=====================================================================
+\section*{Conclusion}
+\addcontentsline{toc}{section}{Conclusion}
+
+\begin{itemize}
+\item La méthode de Chorin--Temam remplace le problème couplé par trois problèmes elliptiques simples. Elle est
+  stable sans condition sur $\dt$ et un pas coûte 6 à 13 fois moins qu'un pas couplé.
+\item Ce découplage a un prix~: une erreur en $O(\dt)$ qui subsiste à l'état stationnaire et agit comme une
+  dissipation numérique ($\dt\norm{\nabla p}^2$), d'autant plus forte que $Re\,\dt$ est grand, et une couche limite de
+  pression qui réduit l'ordre de la pression à 3/4. Raffiner le maillage ne sert à rien si $\dt$ n'est pas réduit.
+\item Le schéma couplé impose exactement la contrainte discrète, atteint les ordres de Taylor--Hood et retrouve les
+  valeurs de référence de la cavité, mais au prix d'un système de point-selle coûteux à résoudre.
+\item En 2D et pour ces tailles, le couplé est le plus efficace à précision égale. Chorin--Temam devient intéressant
+  pour les grands problèmes, où seuls des solveurs itératifs sont envisageables. Sa variante incrémentale (ajouter
+  $\nabla p^n$ à l'étape 1), testée en complément, garde le coût d'un pas de Chorin--Temam et retrouve exactement
+  l'état stationnaire du couplé ($E = 0{,}04447$ à $Re = 1000$, $n = 32$).
+\end{itemize}
+
 
 \begin{thebibliography}{9}
 \bibitem{gms} J.-L. Guermond, P. Minev, J. Shen, \emph{An overview of projection methods for incompressible flows},
 Comput. Methods Appl. Mech. Engrg. 195 (2006), 6011--6045 (théorème 3.1 et remarque 3.1).
+\bibitem{ghia} U. Ghia, K. N. Ghia, C. T. Shin, \emph{High-Re solutions for incompressible flow using the
+Navier--Stokes equations and a multigrid method}, J. Comput. Phys. 48 (1982), 387--411.
+\bibitem{notus} Valeurs de référence pour $Re = 1000$ (C.-H. Bruneau, M. Saad, Computers \& Fluids 35 (2006) 326--348~;
+O. Botella, R. Peyret, Computers \& Fluids 27 (1998) 421--433), reprises par la documentation de validation du code
+Notus~: \url{https://doc.notus-cfd.org/d3/d8c/group__doc__validation__driven__cavity.html}.
+\bibitem{cc} J. Cahouet, J.-P. Chabard, \emph{Some fast 3D finite element solvers for the generalized Stokes problem},
+Int. J. Numer. Methods Fluids 8 (1988), 869--895.
 \end{thebibliography}
 
 \end{document}

@@ -1,9 +1,10 @@
-// TP4 - Partie 2 : tests unitaires du schema de Chorin-Temam (quelques secondes)
+// TP4 : tests unitaires de Chorin-Temam (partie 2) et du schema couple (partie 3), quelques secondes
 // Lancer : FreeFem++-nw -v 0 src/tests.edp      (code de retour 1 si un test echoue)
 
-int n = 16, regul = 0, etape3 = 1, solveur = 1;
+int n = 16, regul = 0, etape3 = 1, solveur = 1, methode = 0;
 real nu = 1e-4, dt = 0.1, Ulid = 0., temam = 1.;
 include "lib/chorin.idp"
+include "lib/couple.idp"
 include "lib/diag.idp"
 
 int nechec = 0;
@@ -94,6 +95,47 @@ real[int] r1(nu2), r2(nu2);
     }
     real ordre = log(er[1]/er[2])/log(2.);
     verifier("solution manufacturee : ordre en temps entre 0.7 et 1.2", ordre > 0.7 && ordre < 1.2, ordre);
+}
+
+// ---------------------------------------------------------------- partie 3 : schema couple
+// 7) Test de patch : u = (y^2, x^2), p = x + y - 1 sont dans P2 x P1, donc solution discrete exacte
+{
+    methode = 1; nu = 0.1; dt = 0.5;
+    varf vgp([a1, a2, r], [v1, v2, q]) = on(1, 2, 3, 4, a1 = y^2, a2 = x^2);
+    gW = vgp(0, Wh, tgv=1);
+    varf vp1(a, v) = int2d(Th)((-2*nu + 2*x^2*y + 1)*v);
+    varf vp2(a, v) = int2d(Th)((-2*nu + 2*x*y^2 + 1)*v);
+    F1 = vp1(0, Uh); F2 = vp2(0, Uh);
+    u1 = 0.5*y^2; u2 = 0.5*x^2; p = 0;
+    VERSW
+    for (int k = 0; k < 80; k++) PASCOUPLE(F1, F2)
+    real eu = sqrt(int2d(Th)((u1 - y^2)^2 + (u2 - x^2)^2)), ep = sqrt(int2d(Th)((p - (x + y - 1))^2));
+    verifier("couple, test de patch : |u - uh| + |p - ph| < 1e-9", eu + ep < 1e-9, eu + ep);
+}
+
+// 8) Cavite (Re = 100) : divergence faible du couple, puis etat stationnaire de la variante
+//    incrementale identique a celui du couple
+real[int] c1(nu2), c2(nu2);
+{
+    nu = 0.01; Ulid = 1.; dt = 1.;
+    gbord = vg(0, Uh, tgv=1); gW = vgW(0, Wh, tgv=1);
+    F1 = 0; F2 = 0;
+    u1 = 0; u2 = 0; p = 0; x1[] = 0;
+    for (int k = 0; k < 100; k++) PASCOUPLE(F1, F2)
+    DIAGNOSTICS
+    verifier("couple : divergence faible < 1e-8", faibU < 1e-8, faibU);
+    verifier("couple : etat stationnaire (increment < 1e-8)", incr < 1e-8, incr);
+    c1 = u1[]; c2 = u2[];
+}
+{
+    methode = 2; increm = 1; dt = 0.1;
+    u1 = 0; u2 = 0; w1 = 0; w2 = 0; p = 0;
+    for (int k = 0; k < 600; k++) PASCT(F1, F2)
+    real[int] d = u1[]; d -= c1;
+    real[int] e = u2[]; e -= c2;
+    real ec = sqrt(forme(M, d, d) + forme(M, e, e));
+    verifier("variante incrementale : meme etat stationnaire que le couple (ecart < 1e-6)", ec < 1e-6, ec);
+    methode = 0; increm = 0;
 }
 
 cout << (nechec == 0 ? "Tous les tests passent." : "ATTENTION : des tests echouent.") << endl;

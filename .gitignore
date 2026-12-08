@@ -1,5 +1,7 @@
-results/
+results/*
+!results/tables/
 __pycache__/
+*.zip
 *.aux
 *.log
 *.out

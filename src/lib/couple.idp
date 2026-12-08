@@ -1,0 +1,73 @@
+// Schema semi-implicite couple (partie 3), P2/P1, meme maillage et memes formes que chorin.idp.
+// A inclure apres chorin.idp. Inconnue : x = (u1, u2, p) dans l'espace composite Wh.
+//
+//   (u^{n+1} - u^n, v)/dt + nu (grad u^{n+1}, grad v) + c(u^n; u^{n+1}, v) - (p^{n+1}, div v) = (f, v)
+//   -(q, div u^{n+1}) - eps (p^{n+1}, q) = 0,     eps = 1e-10 (fixe la constante de pression)
+//
+// Apres un pas, u1, u2, p contiennent la solution et w = u (pour que diag.idp serve tel quel).
+
+fespace Wh(Th, [P2, P2, P1]);
+Wh [x1, x2, xp] = [0, 0, 0];
+int nW = Wh.ndof;
+
+varf vKc([a1, a2, r], [v1, v2, q]) = int2d(Th)((a1*v1 + a2*v2)/dt + nu*(grad(a1)'*grad(v1) + grad(a2)'*grad(v2))
+    + conv(u1, u2, a1, v1) + conv(u1, u2, a2, v2)
+    - r*(dx(v1) + dy(v2)) - q*(dx(a1) + dy(a2)) - 1e-10*r*q)
+    + on(1, 2, 3, 4, a1 = 0, a2 = 0);
+varf vMW([a1, a2, r], [v1, v2, q]) = int2d(Th)(a1*v1 + a2*v2);
+varf vbW([a1, a2, r], [v1, v2, q]) = on(1, 2, 3, 4, a1 = 1, a2 = 1);
+varf vgW([a1, a2, r], [v1, v2, q]) = on(3, a1 = gcouv, a2 = 0) + on(1, 2, 4, a1 = 0, a2 = 0);
+matrix MW = vMW(Wh, Wh);
+real[int] interW(nW), gW(nW);
+{
+    real[int] m = vbW(0, Wh, tgv=1);
+    interW = 1; interW -= m;
+}
+gW = vgW(0, Wh, tgv=1);
+
+// extraction des composantes (matrices de selection) : u1[] = R1*x1[], et R1'*u1[] pour l'inverse
+int[int] compU1 = [0], compU2 = [1], compP = [2];
+matrix R1 = interpolate(Uh, Wh, U2Vc=compU1), R2 = interpolate(Uh, Wh, U2Vc=compU2), Rp = interpolate(Ph, Wh, U2Vc=compP);
+
+// x <- (u1, u2, p), par exemple pour une condition initiale non nulle
+macro VERSW
+{
+    x1[] = R1'*u1[];
+    real[int] tw = R2'*u2[];
+    x1[] += tw;
+    tw = Rp'*p[];
+    x1[] += tw;
+}
+//
+
+int nnzK = 0;
+macro PASCOUPLE(F1, F2)
+{
+    real t0 = clock();
+    z1[] = w1[]; z2[] = w2[];
+    matrix KK = vKc(Wh, Wh, tgv=-1);
+    real[int] b = MW*x1[]; b *= 1./dt;
+    real[int] fw = R1'*F1; b += fw;
+    fw = R2'*F2; b += fw;
+    b .*= interW; b += gW;
+    real t1 = clock();
+    set(KK, solver=UMFPACK);
+    x1[] = KK^-1*b;
+    real t2 = clock();
+    nnzK = KK.nnz;
+    u1[] = R1*x1[]; u2[] = R2*x1[]; p[] = Rp*x1[];
+    real moy = poidsp'*p[];
+    p[] -= moy;
+    phi[] = p[];
+    w1[] = u1[]; w2[] = u2[];
+    tAss += t1 - t0; tEt1 += t2 - t1;
+}
+//
+
+// un pas de la methode choisie
+macro PAS(F1, F2)
+{
+    if (methode == 1) { PASCOUPLE(F1, F2) }
+    else { PASCT(F1, F2) }
+}
+//

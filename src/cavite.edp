@@ -1,9 +1,10 @@
-// TP4 - Partie 2 : cavite entrainee par la methode de Chorin-Temam (questions 2 a 6)
+// TP4 - Parties 2 et 3 : cavite entrainee, methode de Chorin-Temam ou schema couple
 //
 // Exemple : FreeFem++-nw -v 0 src/cavite.edp -Re 100 -n 32 -dt 0.02 -T 20 -out results/essai
 //
-// Options : -Re 100  -n 32 (multiple de 8)  -dt 0.02  -T 20  -tol 1e-6 (arret stationnaire)
-//           -regul 0|1  -etape3 1|2|3  -solveur 0|1|2  -out results/essai
+// Options : -methode 0 (Chorin-Temam) | 1 (couple) | 2 (Chorin-Temam incremental, extension)
+//           -Re 100  -n 32 (multiple de 8)  -dt 0.02  -T 20  -tol 1e-6 (arret stationnaire)
+//           -regul 0|1  -etape3 1|2|3  -solveur 0|1|2 (Chorin-Temam seulement)  -out results/essai
 // Sorties (dossier -out) :
 //   hist.txt         evolution en temps (energie, divergences, dissipations, increment)
 //   champs_<k>.txt   grille x y u1 u2 p psi aux instants de instants.txt
@@ -13,6 +14,7 @@
 
 include "lib/params.idp"
 real Re = argReal("-Re", 100.), dt = argReal("-dt", 0.02), T = argReal("-T", 20.), tol = argReal("-tol", 1e-6);
+int methode = argInt("-methode", 0);
 int n = argInt("-n", 32), regul = argInt("-regul", 0), etape3 = argInt("-etape3", 1), solveur = argInt("-solveur", 0);
 string out = "results/essai";
 for (int i = 0; i < ARGV.n - 1; i++) if (ARGV[i] == "-out") out = ARGV[i + 1];
@@ -20,12 +22,15 @@ real nu = 1./Re, Ulid = 1., temam = 1.;
 if (n % 8 != 0) { cout << "n doit etre un multiple de 8" << endl; exit(1); }
 
 include "lib/chorin.idp"
+include "lib/couple.idp"
 include "lib/diag.idp"
 include "lib/export.idp"
 exec("mkdir -p " + out);
 
-cout << "Chorin-Temam : Re = " << Re << ", n = " << n << ", dt = " << dt << ", T = " << T
-     << (regul ? ", couvercle regularise" : "") << ", etape 1 : " << (gmres ? "GMRES" : "LU") << endl;
+string nommeth = (methode == 1 ? "Couple" : (methode == 2 ? "Chorin-Temam incremental" : "Chorin-Temam"));
+cout << nommeth << " : Re = " << Re << ", n = " << n << ", dt = " << dt << ", T = " << T
+     << (regul ? ", couvercle regularise" : "")
+     << (methode == 1 ? ", LU UMFPACK" : (gmres ? ", etape 1 : GMRES" : ", etape 1 : LU")) << endl;
 
 int nt = rint(T/dt);
 int pas = max(1, nt/2000);                 // au plus ~2000 lignes dans hist.txt
@@ -64,7 +69,7 @@ bool fini = false, diverge = false;
 while (k < nt && !fini) {
     k++;
     real t = k*dt;
-    PASCT(F0, F0)
+    PAS(F0, F0)
     if (k <= 50 || k % pas == 0 || k == nt) {
         DIAGNOSTICS
         fh << t << " " << Eu << " " << Ew << " " << divW << " " << divU << " " << divWh << " " << divUh << " "
@@ -72,9 +77,12 @@ while (k < nt && !fini) {
         if (!(Eu < 1e3)) { diverge = true; fini = true; }
         if (incr < tol) fini = true;
     }
-    if (inst < instants.n && t >= instants[inst] - 0.5*dt) {
-        if (instants[inst] < T - 0.5*dt && !fini) EXPORTER(t)
-        inst++;
+    // NB : FreeFem evalue les deux membres de &&, d'ou les if imbriques
+    if (inst < instants.n) {
+        if (t >= instants[inst] - 0.5*dt) {
+            if (instants[inst] < T - 0.5*dt && !fini) EXPORTER(t)
+            inst++;
+        }
     }
     if (k % max(1, nt/10) == 0) cout << "  t = " << t << "  E = " << Eu << "  increment = " << incr << endl;
 }
@@ -91,23 +99,29 @@ for (int i = 0; i <= 1000; i++) {
     if (val < umin) { umin = val; yumin = i/1000.; }
 }
 
-// Puissance fournie par le couvercle : reaction de l'etape 1, calculee sur un pas
-// supplementaire. A l'etat stationnaire : Pcouv = Dvisq + Dnum.
+// Puissance fournie par le couvercle : reaction de l'equation de quantite de mouvement
+// (etape 1 pour Chorin-Temam), calculee sur un pas supplementaire.
+// A l'etat stationnaire : Pcouv = Dvisq + Dnum (Dnum = 0 pour le couple).
 real Pcouv, DvB, DnB;
 {
     Uh s1 = u1, s2 = u2;                   // u^n
+    Ph sp = p;                             // p^n
     real tAs = tAss, tE1 = tEt1, tE2 = tEt2, tE3 = tEt3;
-    PASCT(F0, F0)
+    PAS(F0, F0)
     tAss = tAs; tEt1 = tE1; tEt2 = tE2; tEt3 = tE3;
+    Uh e1 = u1, e2 = u2;                   // u^{n+1}, retabli apres le calcul de C(u^n)
     u1[] = s1[]; u2[] = s2[];
     matrix C = vC(Uh, Uh);
     real[int] r = w1[]; r -= s1[]; r *= 1./dt;
     real[int] q = M*r;
     r = K*w1[]; r *= nu; q += r;
     r = C*w1[]; q += r;
+    if (methode == 1) { r = B1'*p[]; q += r; }
+    if (methode == 2) { r = Gx*sp[]; q += r; }
     Pcouv = q'*gbord;
+    u1[] = e1[]; u2[] = e2[];
     DvB = nu*(forme(K, w1[], w1[]) + forme(K, w2[], w2[]));
-    DnB = dt*forme(Ln, p[], p[]);
+    DnB = (methode == 1 ? 0. : dt*forme(Ln, phi[], phi[]));
 }
 
 // centre du tourbillon principal : minimum de psi sur les noeuds P2
@@ -129,12 +143,13 @@ int jm = psi[].imin;
 {
     ofstream f(out + "/resume.txt");
     f.precision(10);
-    f << "Re " << Re << "\nn " << n << "\ndt " << dt << "\nregul " << regul << "\netape3 " << etape3
+    f << "methode " << methode << "\nRe " << Re << "\nn " << n << "\ndt " << dt << "\nregul " << regul << "\netape3 " << etape3
       << "\ntfin " << tfin << "\npas " << k << "\nincr " << incr << "\nstationnaire " << (incr < tol)
       << "\ngmres " << gmres << "\nEu " << Eu << "\nEw " << Ew << "\ndivW " << divW << "\ndivU " << divU
       << "\ndivWh " << divWh << "\ndivUh " << divUh << "\nfaibW " << faibW << "\nfaibU " << faibU
       << "\nglis " << glis << "\nfuite " << fuite << "\nPcouv " << Pcouv << "\nDvisq " << DvB << "\nDnum " << DnB
       << "\npsimin " << psi[].min << "\nxc " << xx[][jm] << "\nyc " << yy[][jm] << "\numin " << umin << "\nyumin " << yumin
+      << "\nnddl " << (2*nu2 + np1) << "\nnnzA " << A.nnz << "\nnnzK " << nnzK
       << "\nt_assemblage " << tAss/k << "\nt_etape1 " << tEt1/k << "\nt_etape2 " << tEt2/k << "\nt_etape3 " << tEt3/k << endl;
 }
 cout << "  fin : t = " << tfin << ", increment = " << incr << (incr < tol ? " (stationnaire)" : " (NON stationnaire)")

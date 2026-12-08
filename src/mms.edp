@@ -1,0 +1,116 @@
+// TP4 - Partie 3, question 7 : solution manufacturee, ordres en temps et en espace
+//
+//   u = g(t) U,  U = (sin^2(pi x) sin(2 pi y), -sin(2 pi x) sin^2(pi y))   (div U = 0, U = 0 au bord)
+//   p = g(t) P,  P = cos(pi x) sin(pi y)     (dP/dn non nul sur y = 0 et y = 1 : revele la couche limite)
+//   nu = 0.1,  f = g' U + g^2 (U.grad)U + g (-nu Lap U + grad P)
+//   Le second membre est separable en temps : trois vecteurs precalcules.
+//
+//   -mode 0 (temps) : g = cos t, T = 1, n fixe, dt = 0.1 ... 0.00625
+//   -mode 1 (espace) : g = 1, etat stationnaire pour un dt donne, un seul maillage par execution
+// Lancer : FreeFem++-nw -v 0 src/mms.edp -methode 0|1 -mode 0|1 -n 64 [-dt 0.01]
+// Sorties : results/mms/temps_m<methode>_n<n>.txt, results/mms/espace_m<methode>_dt<dt>_n<n>.txt
+
+include "lib/params.idp"
+int methode = argInt("-methode", 0), mode = argInt("-mode", 0), n = argInt("-n", 64);
+int regul = 0, etape3 = 1, solveur = 0;
+real nu = 0.1, Ulid = 0., temam = 1.;
+real dt = argReal("-dt", (mode == 0 ? 0.1 : (methode == 1 ? 1. : 0.01)));
+include "lib/chorin.idp"
+include "lib/couple.idp"
+include "lib/diag.idp"
+exec("mkdir -p results/mms");
+
+func U1 = sin(pi*x)^2*sin(2*pi*y);
+func U2 = -sin(2*pi*x)*sin(pi*y)^2;
+func dxU1 = pi*sin(2*pi*x)*sin(2*pi*y);
+func dyU1 = 2*pi*sin(pi*x)^2*cos(2*pi*y);
+func dxU2 = -2*pi*cos(2*pi*x)*sin(pi*y)^2;
+func dyU2 = -pi*sin(2*pi*x)*sin(2*pi*y);
+func lapU1 = 2*pi^2*sin(2*pi*y)*(2*cos(2*pi*x) - 1);
+func lapU2 = -2*pi^2*sin(2*pi*x)*(2*cos(2*pi*y) - 1);
+func P = cos(pi*x)*sin(pi*y);
+func dxP = -pi*sin(pi*x)*sin(pi*y);
+func dyP = pi*cos(pi*x)*cos(pi*y);
+func interieur2 = (x > 0.25)*(x < 0.75)*(y > 0.25)*(y < 0.75);
+
+varf vFU1(a, v) = int2d(Th, qforder=8)(U1*v);
+varf vFU2(a, v) = int2d(Th, qforder=8)(U2*v);
+varf vFN1(a, v) = int2d(Th, qforder=8)((U1*dxU1 + U2*dyU1)*v);
+varf vFN2(a, v) = int2d(Th, qforder=8)((U1*dxU2 + U2*dyU2)*v);
+varf vFS1(a, v) = int2d(Th, qforder=8)((-nu*lapU1 + dxP)*v);
+varf vFS2(a, v) = int2d(Th, qforder=8)((-nu*lapU2 + dyP)*v);
+real[int] FU1 = vFU1(0, Uh), FU2 = vFU2(0, Uh), FN1 = vFN1(0, Uh), FN2 = vFN2(0, Uh);
+real[int] FS1 = vFS1(0, Uh), FS2 = vFS2(0, Uh);
+real[int] F1(nu2), F2(nu2);
+
+// erreurs a l'instant courant, solution exacte = gt (U, P)
+real eu, euw, egw, ep, epmax, epint, edw;
+macro ERREURS(gt)
+{
+    eu = sqrt(int2d(Th, qforder=8)((u1 - gt*U1)^2 + (u2 - gt*U2)^2));
+    euw = sqrt(int2d(Th, qforder=8)((w1 - gt*U1)^2 + (w2 - gt*U2)^2));
+    egw = sqrt(int2d(Th, qforder=8)((dx(w1) - gt*dxU1)^2 + (dy(w1) - gt*dyU1)^2
+                                    + (dx(w2) - gt*dxU2)^2 + (dy(w2) - gt*dyU2)^2));
+    ep = sqrt(int2d(Th, qforder=8)((p - gt*P)^2));
+    Ph pe = gt*P;
+    pe[] -= p[];
+    epmax = pe[].linfty;
+    epint = sqrt(int2d(Th, qforder=8)(interieur2*(p - gt*P)^2));
+    edw = normeDiv(D11, D12, D22, w1[], w2[]);
+}
+//
+
+macro DEPART(gt)
+{
+    u1 = gt*U1; u2 = gt*U2; w1 = u1; w2 = u2; p = gt*P;
+    VERSW
+}
+//
+
+string nom = (methode == 1 ? "couple" : "Chorin-Temam");
+if (mode == 0) {
+    real T = 1.;
+    real[int] dts = [0.1, 0.05, 0.025, 0.0125, 0.00625];
+    ofstream f("results/mms/temps_m" + methode + "_n" + n + ".txt");
+    f.precision(10);
+    f << "# dt pas eu euw egw ep epmax epint divw" << endl;
+    cout << nom << ", ordres en temps, n = " << n << endl;
+    cout << "   dt        |u-u_h|     |u-w_h|     |grad(u-w_h)|   |p-p_h|     max|p-p_h|  p interieur  |div w_h|" << endl;
+    for (int i = 0; i < dts.n; i++) {
+        dt = dts[i];
+        int N = rint(T/dt);
+        DEPART(1.)
+        for (int k = 1; k <= N; k++) {
+            real t = k*dt;
+            F1 = FU1; F1 *= -sin(t); F2 = FU2; F2 *= -sin(t);
+            real[int] tmp = FN1; tmp *= cos(t)^2; F1 += tmp;
+            tmp = FN2; tmp *= cos(t)^2; F2 += tmp;
+            tmp = FS1; tmp *= cos(t); F1 += tmp;
+            tmp = FS2; tmp *= cos(t); F2 += tmp;
+            PAS(F1, F2)
+        }
+        ERREURS(cos(T))
+        f << dt << " " << N << " " << eu << " " << euw << " " << egw << " " << ep << " " << epmax << " " << epint << " " << edw << endl;
+        cout << "   " << dt << "   " << eu << "   " << euw << "   " << egw << "   " << ep << "   " << epmax << "   " << epint << "   " << edw << endl;
+    }
+} else {
+    F1 = FN1; F1 += FS1;
+    F2 = FN2; F2 += FS2;
+    DEPART(1.)
+    real tol = (methode == 1 ? 1e-11 : 1e-9);
+    int maxit = (methode == 1 ? 300 : 40000), k;
+    real inc = 1.;
+    for (k = 1; k <= maxit && inc > tol; k++) {
+        PAS(F1, F2)
+        if (k % 10 == 0) DIAGNOSTICS
+        if (k % 10 == 0) inc = incr;
+    }
+    ERREURS(1.)
+    ofstream f("results/mms/espace_m" + methode + "_dt" + dt + "_n" + n + ".txt");
+    f.precision(10);
+    f << "# n h dt pas increment eu euw egw ep epmax epint divw" << endl;
+    f << n << " " << 1./n << " " << dt << " " << k - 1 << " " << inc << " " << eu << " " << euw << " " << egw << " "
+      << ep << " " << epmax << " " << epint << " " << edw << endl;
+    cout << nom << ", stationnaire, n = " << n << ", dt = " << dt << " : " << k - 1 << " pas, increment " << inc
+         << " ; |u-u_h| = " << eu << ", |grad(u-w_h)| = " << egw << ", |p-p_h| = " << ep << endl;
+}

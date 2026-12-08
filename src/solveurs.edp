@@ -1,0 +1,83 @@
+// TP4 - Partie 3, question 9 (facultatif) : resolution iterative du systeme couple.
+// GMRES preconditionne par un bloc triangulaire de type Cahouet-Chabard :
+//   S^{-1} ~ nu Mp^{-1} + (1/dt) L^{-1}   (S : complement de Schur), blocs A factorises.
+// Compte les produits matrice-vecteur pour n = 16, 32, 64 (independance en h ?).
+// Lancer : FreeFem++-nw -v 0 src/solveurs.edp      Sortie : results/solveurs/iterations.txt
+
+exec("mkdir -p results/solveurs");
+macro grad(f) [dx(f), dy(f)] //
+int[int] Ns = [16, 32, 64];
+real[int] nus = [1e-2, 1e-3], dts = [0.1, 0.01];
+int nprod = 0;
+matrix A, B1, B2, Af, Mpf, Lf;
+int nu1 = 1, np1 = 1;
+real dt, nu;
+func real[int] matK(real[int] & X) {
+    nprod++;
+    real[int] x1 = X(0:nu1-1), x2 = X(nu1:2*nu1-1), q = X(2*nu1:2*nu1+np1-1);
+    real[int] y1 = A*x1, y2 = A*x2, t = B1'*q;
+    y1 += t; t = B2'*q; y2 += t;
+    real[int] y3 = B1*x1;
+    real[int] s = B2*x2;
+    y3 += s;
+    real[int] Y = [y1, y2, y3];
+    return Y;
+}
+func real[int] precCC(real[int] & X) {
+    real[int] r1 = X(0:nu1-1), r2 = X(nu1:2*nu1-1), r3 = X(2*nu1:2*nu1+np1-1);
+    real[int] m = r3;
+    real mm = m.sum/np1;
+    m -= mm;
+    real[int] p1 = Mpf^-1*r3;
+    p1 *= -nu;
+    real[int] p2 = Lf^-1*m;
+    p2 *= -1./dt;
+    p1 += p2;
+    real[int] t = B1'*p1;
+    r1 -= t; t = B2'*p1; r2 -= t;
+    real[int] u1 = Af^-1*r1, u2 = Af^-1*r2;
+    real[int] Y = [u1, u2, p1];
+    return Y;
+}
+ofstream res("results/solveurs/iterations.txt");
+res << "# n nu dt produits residu_relatif" << endl;
+for (int k = 0; k < Ns.n; k++)
+    for (int jn = 0; jn < nus.n; jn++)
+        for (int jd = 0; jd < dts.n; jd++) {
+            int n = Ns[k];
+            nu = nus[jn]; dt = dts[jd];
+            mesh Th = square(n, n, flags=3);
+            fespace Uh(Th, P2);
+            fespace Ph(Th, P1);
+            Uh c1 = sin(pi*x)^2*sin(2*pi*y), c2 = -sin(2*pi*x)*sin(pi*y)^2;   // champ convectant
+            varf vA(w, v) = int2d(Th)(w*v/dt + nu*grad(w)'*grad(v) + (c1*dx(w) + c2*dy(w))*v
+                                      + 0.5*(dx(c1) + dy(c2))*w*v) + on(1, 2, 3, 4, w = 0);
+            varf vB1(w, q) = int2d(Th)(-dx(w)*q);
+            varf vB2(w, q) = int2d(Th)(-dy(w)*q);
+            varf vMp(r, q) = int2d(Th)(r*q);
+            varf vL(r, q) = int2d(Th)(grad(r)'*grad(q) + 1e-8*r*q);
+            varf vb(w, v) = on(1, 2, 3, 4, w = 1);
+            varf vF1(w, v) = int2d(Th)(c1*v/dt + y*v);
+            varf vF2(w, v) = int2d(Th)(c2*v/dt - x*x*v);
+            nu1 = Uh.ndof; np1 = Ph.ndof;
+            A = vA(Uh, Uh, tgv=-1); Af = vA(Uh, Uh, tgv=-1);
+            B1 = vB1(Uh, Ph); B2 = vB2(Uh, Ph);
+            Mpf = vMp(Ph, Ph); Lf = vL(Ph, Ph);
+            real[int] mk = vb(0, Uh, tgv=1), in0(nu1);
+            in0 = 1; in0 -= mk;
+            matrix Di = [in0];
+            B1 = B1*Di; B2 = B2*Di;                      // colonnes de Dirichlet retirees de B
+            set(Af, solver=UMFPACK); set(Mpf, solver=UMFPACK); set(Lf, solver=UMFPACK);
+            real[int] F1 = vF1(0, Uh), F2 = vF2(0, Uh), Z(np1);
+            Z = 0; F1 .*= in0; F2 .*= in0;
+            real[int] G = [F1, F2, Z], X(G.n);
+            X = 0;
+            nprod = 0;
+            LinearGMRES(matK, X, G, eps=1e-8, nbiter=300, dimKrylov=300, precon=precCC);
+            int nb = nprod;
+            real[int] R = matK(X);
+            R -= G;
+            res << n << " " << nu << " " << dt << " " << nb << " " << R.l2/G.l2 << endl;
+            cout << "n = " << n << ", nu = " << nu << ", dt = " << dt << " : " << nb
+                 << " produits matrice-vecteur, residu relatif " << R.l2/G.l2 << endl;
+        }

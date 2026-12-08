@@ -1,0 +1,10 @@
+\begin{tabular}{llccl}
+\toprule
+système ($n = 64$) & inconnues & nnz & propriétés & solveur \\
+\midrule
+CT 1 : $A(u^n)$ & 16\,641 ($\times 2$) & 189\,441 & non symétrique, coercive & GMRES--Jacobi ou LU \\
+CT 2 : $L$ & 4\,225 & 29\,057 & symétrique positive & LU factorisée une fois \\
+CT 3 : $M$ & 16\,641 ($\times 2$) & 189\,441 & symétrique définie positive & LU factorisée une fois \\
+couplé : $K(u^n)$ & 37\,507 & 1\,100\,681 & non symétrique, indéfinie & LU à chaque pas \\
+\bottomrule
+\end{tabular}

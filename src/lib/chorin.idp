@@ -9,6 +9,8 @@
 //                    2 : projection L2 sans condition ; 3 : interpolation nodale
 //   int solveur      0 : automatique ; 1 : LU ; 2 : GMRES
 //   real temam       1 : convection antisymetrisee (choix retenu) ; 0 : sans
+//   int methode      0 : Chorin-Temam (enonce) ; 1 : couple (couple.idp) ;
+//                    2 : variante incrementale (extension : +grad p^n a l'etape 1)
 //
 // NB : une macro se termine au premier "//", donc pas de commentaire dans les macros.
 
@@ -24,7 +26,8 @@ fespace Ph(Th, P1);
 Uh u1 = 0, u2 = 0;      // u^n, puis u^{n+1}
 Uh w1 = 0, w2 = 0;      // u^{n+1/2}
 Uh z1 = 0, z2 = 0;      // u^{n+1/2} du pas precedent
-Ph p = 0;
+Ph p = 0, phi = 0;      // pression ; increment de pression (phi = p sauf variante 2)
+int increm = (methode == 2);
 int nu2 = Uh.ndof, np1 = Ph.ndof;
 
 // ---------------------------------------------------------------- formes
@@ -106,8 +109,14 @@ macro PASCT(F1, F2)
     real t0 = clock();
     z1[] = w1[]; z2[] = w2[];
     A = vA(Uh, Uh, tgv=-1);
-    real[int] b1 = M*u1[]; b1 *= 1./dt; b1 += F1; b1 .*= interieur; b1 += gbord;
-    real[int] b2 = M*u2[]; b2 *= 1./dt; b2 += F2; b2 .*= interieur;
+    real[int] b1 = M*u1[]; b1 *= 1./dt; b1 += F1;
+    real[int] b2 = M*u2[]; b2 *= 1./dt; b2 += F2;
+    if (increm) {
+        real[int] g1 = Gx*p[]; b1 -= g1;
+        real[int] g2 = Gy*p[]; b2 -= g2;
+    }
+    b1 .*= interieur; b1 += gbord;
+    b2 .*= interieur;
     real t1 = clock();
     real normeb = sqrt(b1'*b1 + b2'*b2);
     if (gmres) set(A, solver=GMRES, eps=-1e-11*normeb, dimKrylov=100, nbiter=1000, tgv=-1);
@@ -119,16 +128,18 @@ macro PASCT(F1, F2)
     real[int] dd = Dy*w2[];
     d += dd; d *= 1./dt;
     sommeRHS = d.sum;
-    p[] = L^-1*d;
-    real moy = poidsp'*p[];
-    p[] -= moy;
+    phi[] = L^-1*d;
+    real moy = poidsp'*phi[];
+    phi[] -= moy;
+    if (increm) p[] += phi[];
+    else p[] = phi[];
     real t3 = clock();
     if (etape3 == 3) {
-        u1 = w1 - dt*dx(p);
-        u2 = w2 - dt*dy(p);
+        u1 = w1 - dt*dx(phi);
+        u2 = w2 - dt*dy(phi);
     } else {
-        real[int] r1 = Gx*p[]; r1 *= -dt; r1 .*= libre1;
-        real[int] r2 = Gy*p[]; r2 *= -dt; r2 .*= libre2;
+        real[int] r1 = Gx*phi[]; r1 *= -dt; r1 .*= libre1;
+        real[int] r2 = Gy*phi[]; r2 *= -dt; r2 .*= libre2;
         u1[] = Mn1^-1*r1; u1[] += w1[];
         u2[] = Mn2^-1*r2; u2[] += w2[];
     }

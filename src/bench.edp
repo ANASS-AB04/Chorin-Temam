@@ -1,0 +1,43 @@
+// TP4 - Partie 3, questions 8 et 9 : temps de calcul par pas et tailles des systemes
+// Cavite, Re = 1000, dt = 0.01. A lancer SEUL sur la machine (temps CPU).
+// Lancer : FreeFem++-nw -v 0 src/bench.edp -n 64       Sortie : results/bench/bench_n<n>.txt
+//
+// Mesure, apres 5 pas de mise en route, la moyenne sur 10 pas de :
+//   Chorin-Temam avec LU a l'etape 1 ; Chorin-Temam avec GMRES a l'etape 1 ; schema couple (LU).
+
+include "lib/params.idp"
+real t00 = clock();
+int n = argInt("-n", 64), npas = argInt("-pas", 10);
+int regul = 0, etape3 = 1, solveur = 1, methode = 0;
+real nu = 1e-3, dt = 0.01, Ulid = 1., temam = 1.;
+include "lib/chorin.idp"
+include "lib/couple.idp"
+real tprep = clock() - t00;              // maillage, matrices constantes et leurs factorisations
+exec("mkdir -p results/bench");
+
+real[int] F0(nu2); F0 = 0;
+for (int k = 0; k < 5; k++) PASCT(F0, F0)
+
+ofstream f("results/bench/bench_n" + n + ".txt");
+f.precision(8);
+f << "# methode n nddl nnz t_assemblage t_etape1 t_etape2 t_etape3 t_total t_preparation" << endl;
+string[int] noms = ["CT-LU", "CT-GMRES", "couple"];
+for (int m = 0; m < 3; m++) {
+    gmres = (m == 1);
+    methode = (m == 2);
+    if (m == 2) VERSW
+    tAss = 0; tEt1 = 0; tEt2 = 0; tEt3 = 0;
+    for (int k = 0; k < npas; k++) PAS(F0, F0)
+    real tot = (tAss + tEt1 + tEt2 + tEt3)/npas;
+    int nnz = (m == 2 ? nnzK : A.nnz);
+    f << noms[m] << " " << n << " " << 2*nu2 + np1 << " " << nnz << " " << tAss/npas << " " << tEt1/npas << " "
+      << tEt2/npas << " " << tEt3/npas << " " << tot << " " << tprep << endl;
+    cout << noms[m] << ", n = " << n << " (" << 2*nu2 + np1 << " inconnues, nnz = " << nnz << ") : "
+         << tot << " s/pas (assemblage " << tAss/npas << ", etape 1 ou systeme couple " << tEt1/npas
+         << ", etape 2 " << tEt2/npas << ", etape 3 " << tEt3/npas << ")" << endl;
+}
+{
+    ofstream g("results/bench/tailles_n" + n + ".txt");
+    g << "# n Nu Np nnzA nnzL nnzM nnzK" << endl;
+    g << n << " " << nu2 << " " << np1 << " " << A.nnz << " " << L.nnz << " " << M.nnz << " " << nnzK << endl;
+}

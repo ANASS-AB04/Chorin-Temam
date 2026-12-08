@@ -51,7 +51,7 @@ macro DIAGNOSTICS()
     glis = sqrt(max(forme(T13, s1, s1) + forme(T24, s2, s2), 0.));
     fuite = sqrt(max(forme(T24, u1[], u1[]) + forme(T13, u2[], u2[]), 0.));
     Dvisq = nu*(forme(K, w1[], w1[]) + forme(K, w2[], w2[]));
-    Dnum = dt*forme(Ln, p[], p[]);
+    Dnum = (methode == 1 ? 0. : dt*forme(Ln, phi[], phi[]));
     s1 = w1[]; s1 -= z1[];
     s2 = w2[]; s2 -= z2[];
     incr = sqrt(max(forme(M, s1, s1) + forme(M, s2, s2), 0.))/dt;
